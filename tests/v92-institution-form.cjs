@@ -21,6 +21,12 @@ function checkForms(app){
  const unknown={k:'legacyField',priv:1};
  check(institutionSections([unknown],()=>false)[0].fields[0]===unknown,'fallback preserves unknown field');
  check(app.includes('c==="mosques"?mosqueSections(fs)'),'mosque flow unchanged');
+ const {schoolValidation,mosqueBase,mosqueReviewState}=new Function(take('function mosqueBase(','APP.form=')+'\nreturn {schoolValidation,mosqueBase,mosqueReviewState};')();
+ for(const [k,v,e] of [['teachers','0',null],['st_m','12',null],['st_f','',null],['st_m','-1','count'],['teachers','1.5','count'],['st_f','1e3','count'],['teachers','9007199254740992','count'],['name','x'.repeat(201),'name'],['gps','91, 0','gps']])check(schoolValidation(k,v)===e,'school validation '+k+' '+v);
+ const old={id:'s1',phone:'private',code:'BKO-E-0001',arrond:'legacy',unknown:{value:1},status:'verified',verifiedBy:'admin',verifiedByName:'Admin',verifiedAt:'date'};
+ const saved=mosqueBase(old);check(!('id' in saved)&&!('phone' in saved)&&saved.code===old.code&&saved.unknown===old.unknown&&saved.arrond===old.arrond,'school legacy preservation and private contact excluded');
+ mosqueReviewState(saved,false);check(saved.status==='pending'&&!('verifiedBy' in saved)&&!('verifiedAt' in saved)&&!('verifiedByName' in saved)&&old.status==='verified','school delegate cannot retain approval');
+ for(const marker of ['const protectedForm=c==="mosques"||c==="schools"','const o=protectedForm&&id?mosqueBase(x):{}','const mosqueInitial=protectedForm?','if(protectedForm&&!isAdmin()&&(!canWrite()||!zoneOk(o)))','if(protectedForm&&id){const latest','if(protectedForm)mosqueReviewState','if(protectedForm?(phoneChanged'])check(app.includes(marker),'school protection wiring '+marker);
  return n;
 }
 if(typeof module!=='undefined'&&require.main===module){const n=checkForms(require('node:fs').readFileSync(require('node:path').join(__dirname,'..','app.js'),'utf8'));console.log(n+' institution form checks passed');}
