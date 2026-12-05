@@ -1050,6 +1050,25 @@ const MOSQUE_SECTIONS=[
  {label:["التواصل والملاحظات","Contact et remarques"],keys:["phone","notes"]}
 ];
 function mosqueSections(fields){const optional=fields.filter(f=>!mosqueEssential(f));const seen=new Set();const out=MOSQUE_SECTIONS.map(s=>({label:s.label,fields:s.keys.map(k=>optional.find(f=>f.k===k)).filter(f=>f&&!seen.has(f.k)&&seen.add(f.k))})).filter(s=>s.fields.length);const rest=optional.filter(f=>!seen.has(f.k));if(rest.length)out.push({label:["معلومات أخرى","Autres informations"],fields:rest});return out}
+// V92: presentation-only grouping. No new storage fields or permissions.
+const INSTITUTION_SECTIONS=[
+ {label:["الموقع والتعريف","Localisation et identification"],keys:["name_fr","region","commune","city","quarter","landmark","gps"]},
+ {label:["الإدارة والمسؤولون","Administration et responsables"],keys:["director","president","manager","teachers","members"]},
+ {label:["النظام والوضع الرسمي","Régime et statut officiel"],keys:["stage","system","recognized","mode","riwaya","type","legal","gender","qual","kind","freq","level","founded"]},
+ {label:["الطلاب والأنشطة","Effectifs et activités"],keys:["st_m","st_f","huffaz","spec","langs","fields","hours","programs","meetings","activities"]},
+ {label:["الارتباط المؤسسي","Rattachement institutionnel"],keys:["mosque","inst","hq"]},
+ {label:["التواصل والملاحظات","Contact et remarques"],keys:["phone","notes"]}
+];
+function institutionSections(fields,isEssential){
+ const optional=fields.filter(f=>!isEssential(f)),seen=new Set(),out=[];
+ for(const section of INSTITUTION_SECTIONS){
+  const group=section.keys.map(k=>optional.find(f=>f.k===k)).filter(f=>f&&!seen.has(f.k)&&seen.add(f.k));
+  if(group.length)out.push({label:section.label,fields:group});
+ }
+ const rest=optional.filter(f=>!seen.has(f.k));
+ if(rest.length)out.push({label:["معلومات أخرى","Autres informations"],fields:rest});
+ return out;
+}
 const mosqueDraftKey=uid=>"csm-mosque-draft-v88-"+uid;
 function mosqueRaw(f,el){
   if(f.t==="chk")return [...el.querySelectorAll("input:checked")].map(i=>i.value);
@@ -1097,7 +1116,7 @@ APP.form=(c,id)=>{if(!CATS[c]||!canWriteC(c)||(!isAdmin()&&(!me.region||(me.regi
   const isEss=f=>c==="mosques"?mosqueEssential(f):f.req||(ESS.includes(f.k)&&!(f.k==="name_fr"&&me.role==="contributor")); // المندوب: الاسم الفرنسي ضمن «المزيد»
   const fld=f=>(isEss(f)?sect(f.k):(f.k==="phone"?sect(f.k):""))+`<div class="${f.full||f.t==="gps"?"full":""}" id="w_${f.k}"><label id="l_${f.k}">${L(flab(f,vals))}${f.req?" <b>*</b>":""}</label>${inputFor(f,vals[f.k],ctx)}</div>`;
   $("#dt").textContent=c==="mosques"?"🕌 "+(id?L(["تعديل بيانات المسجد","Modifier la mosquée"]):L(["تسجيل مسجد","Enregistrer une mosquée"])):CATS[c].ic+" "+(id?t("editT"):t("addT"))+co(c);
-  $("#dbody").innerHTML=`<form id="frm" novalidate><div class="db">${last&&last.region?`<div class="hint" style="margin-bottom:8px">↺ ${t("lastUsed")}</div>`:""}${c==="mosques"?`<div class="hint">${L(["ابدأ باسم المسجد وموقعه. النجمة تعني حقلًا إلزاميًا؛ استكمل التفاصيل عند توفرها.","Commencez par le nom et le lieu. L’astérisque indique un champ obligatoire ; complétez les détails lorsqu’ils sont connus."])}</div><h4>${L(["البيانات الأساسية","Informations essentielles"])}</h4>`:""}<div class="fg">${fs.filter(isEss).map(fld).join("")}</div><details class="more" ${id?"open":""}><summary>➕ ${c==="mosques"?L(["التفاصيل الإضافية (اختياري)","Informations complémentaires (facultatif)"]):t("more")}</summary>${c==="mosques"?mosqueSections(fs).map(s=>`<h4 style="margin:12px 0 5px">${esc(L(s.label))}</h4><div class="fg">${s.fields.map(fld).join("")}</div>`).join(""):`<div class="fg">${fs.filter(f=>!isEss(f)).map(fld).join("")}</div>`}</details>
+  $("#dbody").innerHTML=`<form id="frm" novalidate><div class="db">${last&&last.region?`<div class="hint" style="margin-bottom:8px">↺ ${t("lastUsed")}</div>`:""}${c==="mosques"?`<div class="hint">${L(["ابدأ باسم المسجد وموقعه. النجمة تعني حقلًا إلزاميًا؛ استكمل التفاصيل عند توفرها.","Commencez par le nom et le lieu. L’astérisque indique un champ obligatoire ; complétez les détails lorsqu’ils sont connus."])}</div><h4>${L(["البيانات الأساسية","Informations essentielles"])}</h4>`:""}<div class="fg">${fs.filter(isEss).map(fld).join("")}</div><details class="more" ${id?"open":""}><summary>➕ ${c==="mosques"?L(["التفاصيل الإضافية (اختياري)","Informations complémentaires (facultatif)"]):t("more")}</summary>${c==="mosques"?mosqueSections(fs).map(s=>`<h4 style="margin:12px 0 5px">${esc(L(s.label))}</h4><div class="fg">${s.fields.map(fld).join("")}</div>`).join(""):institutionSections(fs,isEss).map(s=>`<h4 style="margin:12px 0 5px">${esc(L(s.label))}</h4><div class="fg">${s.fields.map(fld).join("")}</div>`).join("")}</details>
    ${c==="offices"?structEditor(x.struct):""}
    ${c==="duat"||c==="offices"?"":`<div class="fg"><h4>📷 ${t("photo")}</h4><div class="full"><div style="display:flex;gap:8px;flex-wrap:wrap"><label class="bp filebtn" style="flex:1;text-align:center;cursor:pointer">📷 ${L(["التقاط صورة","Prendre une photo"])}<input type="file" id="f_photo_cam" accept="image/*" capture="environment" hidden></label><label class="bs filebtn" style="flex:1;text-align:center;cursor:pointer">🖼️ ${L(["اختيار ملف","Choisir un fichier"])}<input type="file" id="f_photo" accept="image/*" hidden></label></div><div class="hint">${t("photoHint")}</div><img id="ph_prev" class="phprev" hidden alt=""></div></div>`}
    ${id&&!canVerify(x)&&x.status==="verified"?`<div class="hint">${t("reVerify")}</div>`:""}<div class="err" id="ferr"></div></div>
