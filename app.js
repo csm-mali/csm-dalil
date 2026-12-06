@@ -153,7 +153,7 @@ const CATS={
   {k:"system",l:["النظام","Système"],t:"sel",o:["عربية إسلامية (مدرسة)","فرنسية-عربية مزدوجة","شرعية تقليدية"]},
   {k:"recognized",l:["الاعتراف الرسمي","Reconnaissance officielle"],t:"sel",o:["معترف بها من الوزارة","قيد الإجراء","غير معترف بها"]},
   {k:"director",l:["المدير","Directeur"]},{k:"teachers",l:["عدد المعلمين","Nb d'enseignants"],t:"num"},
-  {k:"mosque",l:["المسجد التابعة له","Mosquée de rattachement"],t:"link",full:1},
+  {k:"mosque",l:["المسجد التابع له","Mosquée de rattachement"],t:"link",full:1},
   {k:"st_m",l:["عدد الطلاب (ذكور)","Élèves (garçons)"],t:"num"},{k:"st_f",l:["عدد الطالبات (إناث)","Élèves (filles)"],t:"num"}]},
  centers:{label:["مراكز التحفيظ","Centres coraniques"],one:["مركز تحفيظ","Centre coranique"],ic:"📖",fields:[
   {k:"name",l:["اسم المركز","Nom du centre"],req:1,full:1},
@@ -439,7 +439,7 @@ async function FirebaseStore(){
   const closePrivateView=()=>{closePrivateMosque();if(dlg.open)dlg.close();if(!view.startsWith("verify/")&&!view.startsWith("i/mosques/")){view="home";if(location.hash!=="#home")location.hash="home"}};
   const track=p=>{pendingWrites++;syncBadge();return p.finally(()=>{pendingWrites--;syncBadge()})};
   // الكتابة: لا ننتظر الخادم (يعمل دون اتصال)، ونُظهر الخطأ إن رفضته القواعد
-  const fire=p=>{track(p).catch(e=>toast(errMsg(e)));return Promise.resolve()};
+  const fire=(p,confirmed=false)=>{const tracked=track(p);if(confirmed)return tracked;tracked.catch(e=>toast(errMsg(e)));return Promise.resolve()};
 
   function listen(){
     stopAll();clearData();syncOrder();
@@ -544,19 +544,19 @@ async function FirebaseStore(){
     async getPublicMosque(id){try{const snap=await F.getDocFromServer(F.doc(fs,"mosques",id));if(snap.metadata.fromCache||snap.metadata.hasPendingWrites)throw Error("Unconfirmed public record");const x=snap.exists()?snap.data():null;return x&&x.status==="verified"?{...x,id}:null}catch(e){if(e.code==="permission-denied"||e.code==="not-found")return null;throw e}},
     getMosqueAdmin(id){return privateMosqueRequest(id,"GET")},
     saveMosqueAdmin(id,d,expected){if(!privateMosqueValidate(d)||!Number.isSafeInteger(expected.revision)||expected.revision<0)throw Error("Invalid profile");const row={...d,revision:expected.revision+1,updatedBy:me.uid,updatedAt:new Date().toISOString()};return privateMosqueRequest(id,"PATCH",{fields:Object.fromEntries(Object.entries(row).map(([k,v])=>[k,privateMosqueEncode(v)]))},expected)},
-    save(c,id,o){return fire(F.setDoc(F.doc(fs,c,id),o))},
-    savePhone(c,id,p){const r=F.doc(fs,"contacts",pkey(c,id));return fire(p?F.setDoc(r,{phone:p,cat:c,ref:id}):(isAdmin()?F.deleteDoc(r):F.setDoc(r,{phone:"",cat:c,ref:id})))},
+    save(c,id,o,confirmed=false){return fire(F.setDoc(F.doc(fs,c,id),o),confirmed)},
+    savePhone(c,id,p,confirmed=false){const r=F.doc(fs,"contacts",pkey(c,id));return fire(p?F.setDoc(r,{phone:p,cat:c,ref:id}):(isAdmin()?F.deleteDoc(r):F.setDoc(r,{phone:"",cat:c,ref:id})),confirmed)},
     remove(c,id){fire(F.deleteDoc(F.doc(fs,c,id)));if(phones[pkey(c,id)])fire(F.deleteDoc(F.doc(fs,"contacts",pkey(c,id))));return Promise.resolve()},
     setRole(uid,role){return fire(F.updateDoc(F.doc(fs,"users",uid),{role}))},
     setUser(uid,patch){return fire(F.updateDoc(F.doc(fs,"users",uid),patch))},
     delUser(uid){return fire(F.deleteDoc(F.doc(fs,"users",uid)))},
     log(e){return fire(F.setDoc(F.doc(fs,"logs",newId()),e))},
-    saveConfig(id,o){CONFIG[id]={...(CONFIG[id]||{}),...o};return fire(F.setDoc(F.doc(fs,"config",id),o,{merge:true}))},
+    saveConfig(id,o,confirmed=false){if(!confirmed)CONFIG[id]={...(CONFIG[id]||{}),...o};return fire(F.setDoc(F.doc(fs,"config",id),o,{merge:true}),confirmed)},
     async getPhoto(k){try{const s=await F.getDoc(F.doc(fs,"photos",k));return s.exists()?s.data().data:null}catch(e){return null}},
-    savePhoto(k,d){const r=F.doc(fs,"photos",k);return fire(d?F.setDoc(r,{data:d}):F.deleteDoc(r))},
-    saveNews(id,o){return fire(F.setDoc(F.doc(fs,"news",id),o))},
+    savePhoto(k,d,confirmed=false){const r=F.doc(fs,"photos",k);return fire(d?F.setDoc(r,{data:d}):F.deleteDoc(r),confirmed)},
+    saveNews(id,o,confirmed=false){return fire(F.setDoc(F.doc(fs,"news",id),o),confirmed)},
     delNews(id){return fire(F.deleteDoc(F.doc(fs,"news",id)))},
-    saveCard(id,o){const v={...o};delete v.id;return fire(F.setDoc(F.doc(fs,"cards",id),v))},
+    saveCard(id,o,confirmed=false){const v={...o};delete v.id;return fire(F.setDoc(F.doc(fs,"cards",id),v),confirmed)},
     async getCard(id){const s=await F.getDoc(F.doc(fs,"cards",id));return s.exists()?{...s.data(),id:s.id}:null},
     // حجز أرقام متتالية بمعاملة ذرية حتى لا يتكرر رقم بين مشرفَين
     alloc(key,k,base=0){return F.runTransaction(fs,async tr=>{const r=F.doc(fs,"counters",key);const s=await tr.get(r);const n=Math.max(s.exists()?(s.data().n||0):0,base);tr.set(r,{n:n+k,at:new Date().toISOString()});return n+1})},
@@ -1018,15 +1018,15 @@ const dlg=$("#dlg");$("#dx").onclick=()=>dlg.close();
 function communesFor(region){const s=new Set(officialCommunes(region));allRows().forEach(({x})=>{if(x.commune&&(!region||x.region===region))s.add(x.commune)});return [...s].sort((a,b)=>a.localeCompare(b))}
 function inputFor(f,v,ctx){
   const id="f_"+f.k,req=f.req?"required":"";
-  if(f.t==="sel"){const options=(f.k==="region"&&!ctx.editing&&!isAdmin()&&me.region)?[me.region]:f.o;const legacy=ctx.category==="mosques"&&ctx.editing&&typeof v==="string"&&v&&!options.includes(v)?[v]:[];return `<select id="${id}" ${req}><option value="">${ctx.category==="mosques"&&!f.req?L(["غير معلوم","Non renseigné"]):t("choose")}</option>${[...options,...legacy].map(o=>`<option value="${esc(o)}" ${v===o?"selected":""}>${esc(tv(o))}</option>`).join("")}</select>`;}
-  if(f.t==="chk"){const options=ctx.category==="mosques"&&ctx.editing&&Array.isArray(v)?[...new Set([...f.o,...v.filter(x=>typeof x==="string")])]:f.o;return `<div class="chk" id="${id}">${options.map(o=>`<label><input type="checkbox" value="${esc(o)}" ${(v||[]).includes(o)?"checked":""}>${esc(tv(o))}</label>`).join("")}</div>`;}
-  if(f.t==="area")return `<textarea id="${id}" rows="3">${esc(v)}</textarea>`;
+  if(f.t==="sel"){const options=(f.k==="region"&&!ctx.editing&&!isAdmin()&&me.region)?[me.region]:f.o;const legacy=(ctx.category==="mosques"||ctx.category==="schools"||ctx.category==="centers"||ctx.category==="assoc"||ctx.category==="duat"||ctx.category==="media"||ctx.category==="offices")&&ctx.editing&&typeof v==="string"&&v&&!options.includes(v)?[v]:[];return `<select id="${id}" ${req}><option value="">${ctx.category==="mosques"&&!f.req?L(["غير معلوم","Non renseigné"]):t("choose")}</option>${[...options,...legacy].map(o=>`<option value="${esc(o)}" ${v===o?"selected":""}>${esc(tv(o))}</option>`).join("")}</select>`;}
+  if(f.t==="chk"){const options=(ctx.category==="mosques"||ctx.category==="assoc"||ctx.category==="duat"||ctx.category==="media")&&ctx.editing&&Array.isArray(v)?[...new Set([...f.o,...v.filter(x=>typeof x==="string")])]:f.o;return `<div class="chk" id="${id}">${options.map(o=>`<label><input type="checkbox" value="${esc(o)}" ${(v||[]).includes(o)?"checked":""}>${esc(tv(o))}</label>`).join("")}</div>`;}
+  if(f.t==="area")return `<textarea id="${id}" rows="3">${esc(v)}</textarea>${ctx.category==="duat"&&f.k==="notes"?`<div class="hint">${L(["قد تظهر الملاحظات بعد اعتماد السجل؛ لا تكتب فيها معلومات شخصية أو أرقام هواتف.","Les remarques peuvent être publiques après validation ; n’y inscrivez aucune donnée personnelle ni numéro de téléphone."])}</div>`:""}`;
   if(f.t==="time")return `<input id="${id}" type="time" value="${esc(v)}" dir="ltr">`;
   if(f.t==="link"){const names=[...new Set([...data.mosques,...data.assoc].map(x=>x.name))].sort();return `<input id="${id}" list="dl_${f.k}" value="${esc(v)}" autocomplete="off"><datalist id="dl_${f.k}">${names.map(o=>`<option value="${esc(o)}">`).join("")}</datalist>`}
   if(f.t==="dl")return communeInput(ctx.region,v);
   if(f.k==="quarter")return quarterInput(ctx.region,v);
   if(f.t==="gps")return `<div class="row"><input id="${id}" dir="ltr" placeholder="12.6392, -8.0029" value="${esc(v)}"><button type="button" class="bg" onclick="APP.locate()">${t("gpsBtn")}</button></div><div class="hint" id="gpsh">${t("gpsHint")}</div>`;
-  if(f.t==="tel"){const hidden=ctx.editing&&!isAdmin();return `<input id="${id}" type="tel" dir="ltr" value="${esc(v)}" placeholder="${hidden?t("phoneHidden"):""}"><div class="hint">${ctx.category==="mosques"?L(["رقم إداري خاص؛ لا يظهر للزائر. يطّلع عليه المشرف العام فقط.","Contact administratif privé, non visible aux visiteurs. Lecture réservée à l’administrateur général."]):t("phoneHint")}</div>`}
+  if(f.t==="tel"){const hidden=ctx.editing&&!isAdmin();return `<input id="${id}" type="tel" dir="ltr" value="${esc(v)}" placeholder="${hidden?t("phoneHidden"):""}"><div class="hint">${(ctx.category==="mosques"||ctx.category==="duat")?L(["رقم إداري خاص؛ لا يظهر للزائر. يطّلع عليه المشرف العام فقط.","Contact administratif privé, non visible aux visiteurs. Lecture réservée à l’administrateur général."]):t("phoneHint")}</div>`}
   const mic=!f.t&&SR&&f.k!=="name_fr"?`<button type="button" class="micb" title="${t("voice")}" onclick="APP.voice('${id}',this)">🎤</button>`:"";
   const ph=f.ph?`placeholder="${esc(L(f.ph))}"`:"";
   return mic?`<div class="row"><input id="${id}" value="${esc(v)}" ${ph} ${req}>${mic}</div>`:`<input id="${id}" ${f.t==="num"?'type="number" min="0" inputmode="numeric"':""} value="${esc(v)}" ${ph} ${req}>`;
@@ -1050,6 +1050,26 @@ const MOSQUE_SECTIONS=[
  {label:["التواصل والملاحظات","Contact et remarques"],keys:["phone","notes"]}
 ];
 function mosqueSections(fields){const optional=fields.filter(f=>!mosqueEssential(f));const seen=new Set();const out=MOSQUE_SECTIONS.map(s=>({label:s.label,fields:s.keys.map(k=>optional.find(f=>f.k===k)).filter(f=>f&&!seen.has(f.k)&&seen.add(f.k))})).filter(s=>s.fields.length);const rest=optional.filter(f=>!seen.has(f.k));if(rest.length)out.push({label:["معلومات أخرى","Autres informations"],fields:rest});return out}
+// V92: presentation-only grouping. No new storage fields or permissions.
+const INSTITUTION_SECTIONS=[
+ {label:["الموقع والتعريف","Localisation et identification"],keys:["name_fr","region","commune","city","quarter","landmark","gps"]},
+ {label:["الإدارة والمسؤولون","Administration et responsables"],keys:["director","president","manager","teachers","members"]},
+ {label:["النظام والوضع الرسمي","Régime et statut officiel"],keys:["stage","system","recognized","mode","riwaya","type","legal","gender","qual","kind","freq","level","founded"]},
+ {label:["الطلاب والأنشطة","Effectifs et activités"],keys:["st_m","st_f","huffaz","spec","langs","fields","hours","programs","meetings","activities"]},
+ {label:["الارتباط المؤسسي","Rattachement institutionnel"],keys:["mosque","inst","hq"]},
+ {label:["التواصل والملاحظات","Contact et remarques"],keys:["phone","notes"]}
+];
+function institutionSections(fields,isEssential){
+ const optional=fields.filter(f=>!isEssential(f)),seen=new Set(),out=[];
+ for(const section of INSTITUTION_SECTIONS){
+  const group=section.keys.map(k=>optional.find(f=>f.k===k)).filter(f=>f&&!seen.has(f.k)&&seen.add(f.k));
+  if(group.length)out.push({label:section.label,fields:group});
+ }
+ const rest=optional.filter(f=>!seen.has(f.k));
+ if(rest.length)out.push({label:["معلومات أخرى","Autres informations"],fields:rest});
+ return out;
+}
+const preacherDraftKey=uid=>"csm-duat-draft-v92-"+uid;
 const mosqueDraftKey=uid=>"csm-mosque-draft-v88-"+uid;
 function mosqueRaw(f,el){
   if(f.t==="chk")return [...el.querySelectorAll("input:checked")].map(i=>i.value);
@@ -1071,6 +1091,41 @@ function mosqueValidation(key,value,year=new Date().getFullYear()){
   }
   return null;
 }
+function schoolValidation(key,value){
+  if(value!==""&&value!=null&&["teachers","st_m","st_f"].includes(key)&&(!/^\d+$/.test(value)||!Number.isSafeInteger(Number(value))))return "count";
+  return mosqueValidation(key,value);
+}
+function centerValidation(key,value){
+  if(key==="huffaz"&&value!==""&&value!=null&&(!/^\d+$/.test(value)||!Number.isSafeInteger(Number(value))))return "count";
+  return schoolValidation(key,value);
+}
+function associationValidation(key,value,year=new Date().getFullYear()){
+  if(key==="members"&&value!==""&&value!=null&&(!/^\d+$/.test(value)||!Number.isSafeInteger(Number(value))))return "count";
+  return mosqueValidation(key,value,year);
+}
+function mediaValidation(key,value){
+  if(key==="hours"&&value!==""&&value!=null&&(!/^\d+$/.test(value)||!Number.isSafeInteger(Number(value))||Number(value)>168))return "hours";
+  return mosqueValidation(key,value);
+}
+// Preserve historical office structure unless its editable fields were changed.
+function officeStructureHasLegacy(st){
+  const object=(x,keys)=>x!==null&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).every(k=>keys.includes(k));
+  const person=x=>x==null||(object(x,["n","p"])&&Object.values(x).every(v=>typeof v==="string"));
+  const list=x=>x==null||(Array.isArray(x)&&x.every(person));
+  const commission=x=>object(x,["name","head","vices","members"])&&(x.name==null||typeof x.name==="string")&&person(x.head)&&list(x.vices)&&list(x.members);
+  return st!=null&&(!object(st,["pres","vices","members","comms"])||!person(st.pres)||!list(st.vices)||!list(st.members)||(st.comms!=null&&(!Array.isArray(st.comms)||!st.comms.every(commission))));
+}
+function officeStructureDecision(old,initial,current,editing){
+  if(editing&&!mosqueChanged(initial,current))return {changed:false,blocked:false,struct:old};
+  if(editing&&officeStructureHasLegacy(old))return {changed:true,blocked:true,struct:old};
+  return {changed:true,blocked:false,struct:current};
+}
+function preacherNewScope(record,account,admin){
+  if(admin)return record;
+  record.region=account.region;
+  if(account.commune)record.commune=account.commune;
+  return record;
+}
 function mosqueReviewState(o,mayVerify){
   if(!mayVerify){
     o.status="pending";
@@ -1087,17 +1142,18 @@ APP.form=(c,id)=>{if(!CATS[c]||!canWriteC(c)||(!isAdmin()&&(!me.region||(me.regi
   const last=!id&&c!=="offices"?ls.get("csm-lastloc",null):null;
   const vals={...(last||{}),...x};if(isAdmin()&&id)vals.phone=phones[pkey(c,id)]||"";
   // غير المشرف العام: الإقليم الجديد مثبّت على إقليمه (ولا يُستعمل آخر موقع من إقليم آخر)
-  if(!id&&c!=="offices"&&c!=="duat"&&!isAdmin()&&me.region&&vals.region!==me.region){vals.region=me.region;vals.commune="";vals.quarter="";vals.city=""}
+  if(!id&&c!=="offices"&&!isAdmin()&&me.region&&vals.region!==me.region){vals.region=me.region;vals.commune="";vals.quarter="";vals.city=""}
   // مشرف/مندوب مخصّص لمديرية: المديرية مثبّتة في كل سجل جديد
   if(!id&&!isAdmin()&&me.commune&&me.region===BAMAKO){vals.region=BAMAKO;vals.commune=me.commune}
   const ctx={editing:!!id,region:vals.region,category:c};
+  const protectedForm=c==="mosques"||c==="schools"||c==="centers"||c==="assoc"||c==="duat"||c==="media"||c==="offices";
   const fs=fieldsOf(c);
   const sect=k=>k==="region"&&c!=="duat"?`<h4>📍 ${t("secLoc")}</h4>`:k===CATS[c].fields[1].k?`<h4>📝 ${t("secData")}</h4>`:k==="phone"?`<h4>☎️ ${t("secContact")}</h4>`:"";
   const ESS=["name","name_fr","region","commune","city","quarter","landmark","gps",CATS[c].fields[1].k,...[]];
   const isEss=f=>c==="mosques"?mosqueEssential(f):f.req||(ESS.includes(f.k)&&!(f.k==="name_fr"&&me.role==="contributor")); // المندوب: الاسم الفرنسي ضمن «المزيد»
   const fld=f=>(isEss(f)?sect(f.k):(f.k==="phone"?sect(f.k):""))+`<div class="${f.full||f.t==="gps"?"full":""}" id="w_${f.k}"><label id="l_${f.k}">${L(flab(f,vals))}${f.req?" <b>*</b>":""}</label>${inputFor(f,vals[f.k],ctx)}</div>`;
   $("#dt").textContent=c==="mosques"?"🕌 "+(id?L(["تعديل بيانات المسجد","Modifier la mosquée"]):L(["تسجيل مسجد","Enregistrer une mosquée"])):CATS[c].ic+" "+(id?t("editT"):t("addT"))+co(c);
-  $("#dbody").innerHTML=`<form id="frm" novalidate><div class="db">${last&&last.region?`<div class="hint" style="margin-bottom:8px">↺ ${t("lastUsed")}</div>`:""}${c==="mosques"?`<div class="hint">${L(["ابدأ باسم المسجد وموقعه. النجمة تعني حقلًا إلزاميًا؛ استكمل التفاصيل عند توفرها.","Commencez par le nom et le lieu. L’astérisque indique un champ obligatoire ; complétez les détails lorsqu’ils sont connus."])}</div><h4>${L(["البيانات الأساسية","Informations essentielles"])}</h4>`:""}<div class="fg">${fs.filter(isEss).map(fld).join("")}</div><details class="more" ${id?"open":""}><summary>➕ ${c==="mosques"?L(["التفاصيل الإضافية (اختياري)","Informations complémentaires (facultatif)"]):t("more")}</summary>${c==="mosques"?mosqueSections(fs).map(s=>`<h4 style="margin:12px 0 5px">${esc(L(s.label))}</h4><div class="fg">${s.fields.map(fld).join("")}</div>`).join(""):`<div class="fg">${fs.filter(f=>!isEss(f)).map(fld).join("")}</div>`}</details>
+  $("#dbody").innerHTML=`<form id="frm" novalidate><div class="db">${last&&last.region?`<div class="hint" style="margin-bottom:8px">↺ ${t("lastUsed")}</div>`:""}${c==="mosques"?`<div class="hint">${L(["ابدأ باسم المسجد وموقعه. النجمة تعني حقلًا إلزاميًا؛ استكمل التفاصيل عند توفرها.","Commencez par le nom et le lieu. L’astérisque indique un champ obligatoire ; complétez les détails lorsqu’ils sont connus."])}</div><h4>${L(["البيانات الأساسية","Informations essentielles"])}</h4>`:""}<div class="fg">${fs.filter(isEss).map(fld).join("")}</div><details class="more" ${id?"open":""}><summary>➕ ${c==="mosques"?L(["التفاصيل الإضافية (اختياري)","Informations complémentaires (facultatif)"]):t("more")}</summary>${c==="mosques"?mosqueSections(fs).map(s=>`<h4 style="margin:12px 0 5px">${esc(L(s.label))}</h4><div class="fg">${s.fields.map(fld).join("")}</div>`).join(""):institutionSections(fs,isEss).map(s=>`<h4 style="margin:12px 0 5px">${esc(L(s.label))}</h4><div class="fg">${s.fields.map(fld).join("")}</div>`).join("")}</details>
    ${c==="offices"?structEditor(x.struct):""}
    ${c==="duat"||c==="offices"?"":`<div class="fg"><h4>📷 ${t("photo")}</h4><div class="full"><div style="display:flex;gap:8px;flex-wrap:wrap"><label class="bp filebtn" style="flex:1;text-align:center;cursor:pointer">📷 ${L(["التقاط صورة","Prendre une photo"])}<input type="file" id="f_photo_cam" accept="image/*" capture="environment" hidden></label><label class="bs filebtn" style="flex:1;text-align:center;cursor:pointer">🖼️ ${L(["اختيار ملف","Choisir un fichier"])}<input type="file" id="f_photo" accept="image/*" hidden></label></div><div class="hint">${t("photoHint")}</div><img id="ph_prev" class="phprev" hidden alt=""></div></div>`}
    ${id&&!canVerify(x)&&x.status==="verified"?`<div class="hint">${t("reVerify")}</div>`:""}<div class="err" id="ferr"></div></div>
@@ -1117,18 +1173,19 @@ APP.form=(c,id)=>{if(!CATS[c]||!canWriteC(c)||(!isAdmin()&&(!me.region||(me.regi
   let photoData=null;
   ["#f_photo","#f_photo_cam"].forEach(sel=>{if($(sel))$(sel).onchange=async e=>{const f=e.target.files[0];if(!f)return;try{photoData=await compressImage(f);const im=$("#ph_prev");im.src=photoData;im.hidden=false}catch(err){toast(t("photoErr"))}}});
   if(id&&x.hasPhoto)store.getPhoto(pkey(c,id)).then(d=>{if(okImg(d)&&!photoData){const im=$("#ph_prev");if(im){im.src=okImg(d);im.hidden=false}}});
-  const mosqueInitial=c==="mosques"?Object.fromEntries(fs.map(f=>[f.k,$("#f_"+f.k)?mosqueRaw(f,$("#f_"+f.k)):null])):null;
+  const mosqueInitial=protectedForm?Object.fromEntries(fs.map(f=>[f.k,$("#f_"+f.k)?mosqueRaw(f,$("#f_"+f.k)):null])):null;
+  const officeInitial=c==="offices"?structCollect():null;
   $("#frm").onsubmit=async e=>{
     e.preventDefault();
     const again=e.submitter&&e.submitter.value==="again";
-    const o=c==="mosques"&&id?mosqueBase(x):{};let phone="",phoneChanged=false;
+    const o=protectedForm&&id?mosqueBase(x):{};let phone="",phoneChanged=false;
     document.querySelectorAll(".fg .bad").forEach(n=>n.classList.remove("bad"));
     for(const f of fs){
       const el=$("#f_"+f.k);if(!el)continue;let v;
-      if(c==="mosques"){
+      if(protectedForm){
         const rawValue=mosqueRaw(f,el),changed=!id||mosqueChanged(mosqueInitial[f.k],rawValue);
         if(f.req&&!rawValue){$("#ferr").textContent=t("fill")+L(f.l);$("#w_"+f.k).classList.add("bad");el.focus();return}
-        if(changed){const invalid=mosqueValidation(f.k,rawValue);if(invalid){const messages={name:["اسم المسجد لا يتجاوز ٢٠٠ حرف.","Le nom ne doit pas dépasser 200 caractères."],capacity:["السعة عدد صحيح موجب أو تُترك فارغة.","La capacité doit être un entier positif ou rester vide."],founded:["أدخل سنة تأسيس صحيحة أو اتركها فارغة.","Saisissez une année valide ou laissez vide."],gps:["أدخل إحداثيين صحيحين: خط العرض ثم خط الطول.","Saisissez deux coordonnées valides : latitude puis longitude."]};$("#ferr").textContent=L(messages[invalid]);const more=el.closest("details");if(more)more.open=true;$("#w_"+f.k).classList.add("bad");el.focus();return}}
+        if(changed){const invalid=c==="media"?mediaValidation(f.k,rawValue):c==="assoc"?associationValidation(f.k,rawValue):c==="centers"?centerValidation(f.k,rawValue):c==="schools"?schoolValidation(f.k,rawValue):mosqueValidation(f.k,rawValue);if(invalid){const messages={hours:["ساعات البث الأسبوعية عدد صحيح من ٠ إلى ١٦٨، أو تُترك الخانة فارغة.","Le nombre d’heures hebdomadaires doit être un entier entre 0 et 168, ou rester vide."],count:["أدخل عددًا صحيحًا غير سالب أو اترك الخانة فارغة.","Saisissez un entier positif ou nul, ou laissez le champ vide."],name:[c==="offices"?"اسم المكتب لا يتجاوز ٢٠٠ حرف.":c==="media"?"اسم المؤسسة الإعلامية لا يتجاوز ٢٠٠ حرف.":c==="duat"?"الاسم الكامل لا يتجاوز ٢٠٠ حرف.":c==="assoc"?"اسم الجمعية لا يتجاوز ٢٠٠ حرف.":c==="centers"?"اسم المركز لا يتجاوز ٢٠٠ حرف.":c==="schools"?"اسم المدرسة لا يتجاوز ٢٠٠ حرف.":"اسم المسجد لا يتجاوز ٢٠٠ حرف.","Le nom ne doit pas dépasser 200 caractères."],capacity:["السعة عدد صحيح موجب أو تُترك فارغة.","La capacité doit être un entier positif ou rester vide."],founded:["أدخل سنة تأسيس صحيحة أو اتركها فارغة.","Saisissez une année valide ou laissez vide."],gps:["أدخل إحداثيين صحيحين: خط العرض ثم خط الطول.","Saisissez deux coordonnées valides : latitude puis longitude."]};$("#ferr").textContent=L(messages[invalid]);const more=el.closest("details");if(more)more.open=true;$("#w_"+f.k).classList.add("bad");el.focus();return}}
         if(f.priv)phoneChanged=changed;
         if(!changed&&!f.priv)continue;
         if(!id&&!f.priv&&["operatingStatus","mosqueActivities","mosqueAffiliations"].includes(f.k)&&(rawValue===""||(Array.isArray(rawValue)&&rawValue.length===0)))continue;
@@ -1140,7 +1197,7 @@ APP.form=(c,id)=>{if(!CATS[c]||!canWriteC(c)||(!isAdmin()&&(!me.region||(me.regi
       if(f.t==="gps"&&v&&!parseGps(v)){$("#ferr").textContent=t("gpsBad");$("#w_gps").classList.add("bad");return}
       if(f.priv)phone=v;else o[f.k]=v;
     }
-    if(c!=="mosques"||!id)delete o.arrond; // Preserve historical mosque fields when editing.
+    if(!protectedForm||!id)delete o.arrond; // Preserve historical fields when editing protected forms.
     if(c==="offices"){const v=o.level,bad=(k,m)=>{$("#ferr").textContent=m;const w=$("#w_"+k);if(w)w.classList.add("bad");return true};
       if(!isAdmin()&&o.region!==me.region&&bad("region",t("offSave")))return;
       if(LV_BKO.includes(v)&&o.region!==BAMAKO&&bad("region",t("lvNeedBko")))return;
@@ -1148,10 +1205,16 @@ APP.form=(c,id)=>{if(!CATS[c]||!canWriteC(c)||(!isAdmin()&&(!me.region||(me.regi
       if((LV_BKO.includes(v)||v==="مكتب دائرة"||v==="مكتب مدينة / قرية")&&!o.commune&&bad("commune",t("fill")+L(flab({k:"commune"},o))))return;
       if(v==="مكتب حي"&&!o.quarter&&bad("quarter",t("fill")+t("quarterL")))return;
       if(v==="مكتب مدينة / قرية"&&!o.city&&bad("city",t("fill")+t("cityL")))return}
-    if(c==="offices"){o.struct=structCollect()||{};o.president=(o.struct.pres&&o.struct.pres.n)||"";o.people=structCount(o.struct)}
-    if(o.region===BAMAKO&&(c!=="mosques"||!id||o.region!==x.region))o.city="";
-    if(c==="mosques"&&!isAdmin()&&(!canWrite()||!zoneOk(o))){$("#ferr").textContent=L(["الموقع خارج نطاق صلاحيتك.","Localisation hors de votre périmètre."]);return}
-    if(c==="mosques"&&id){const latest=data[c].find(r=>r.id===id);if(!latest||!canEditRec(latest)||latest.updatedAt!==x.updatedAt){$("#ferr").textContent=L(["تغير السجل؛ أغلق النموذج وافتحه من جديد.","La fiche a changé ; fermez puis rouvrez le formulaire."]);return}}
+    if(c==="offices"){
+      if(!canAddOffice()||(!isAdmin()&&!(me.region===BAMAKO?LV_BKO:LV_REG).includes(o.level))){$("#ferr").textContent=t("offRO");return}
+      const decision=officeStructureDecision(x.struct,officeInitial,structCollect()||{},!!id);
+      if(decision.blocked){$("#ferr").textContent=L(["يتضمن الهيكل بيانات قديمة لا يدعمها المحرر الحالي؛ لا يمكن تعديل الهيكل دون مراجعتها. يمكنك حفظ بقية بيانات المكتب دون تغيير الهيكل.","L’organigramme contient des données anciennes non prises en charge. Faites-les vérifier avant de modifier l’organigramme. Les autres données du bureau peuvent être enregistrées sans le modifier."]);return}
+      if(decision.changed){o.struct=decision.struct;o.president=(o.struct.pres&&o.struct.pres.n)||"";o.people=structCount(o.struct)}
+    }
+    if(o.region===BAMAKO&&(!protectedForm||!id||o.region!==x.region))o.city="";
+    if(c==="duat"&&!id)preacherNewScope(o,me,isAdmin());
+    if(protectedForm&&!isAdmin()&&(!canWrite()||!zoneOk(o))){$("#ferr").textContent=L(["الموقع خارج نطاق صلاحيتك.","Localisation hors de votre périmètre."]);return}
+    if(protectedForm&&id){const latest=data[c].find(r=>r.id===id);if(!latest||!(c==="offices"?canEditOffice(latest):canEditRec(latest))||latest.updatedAt!==x.updatedAt){$("#ferr").textContent=L(["تغير السجل؛ أغلق النموذج وافتحه من جديد.","La fiche a changé ; fermez puis rouvrez le formulaire."]);return}}
     const nn=s=>nz(String(s||"").replace(/\s+/g," ")),dup=data[c].find(r=>r.id!==id&&r.region===o.region&&nn(r.name)===nn(o.name)&&(!r.quarter&&!o.quarter||nn(r.quarter)===nn(o.quarter))&&(!r.city&&!o.city||nn(r.city)===nn(o.city)));
     if(dup&&!e.target.dataset.ok){$("#ferr").textContent=t("dup");e.target.dataset.ok=1;return}
     const now=new Date().toISOString();
@@ -1159,17 +1222,17 @@ APP.form=(c,id)=>{if(!CATS[c]||!canWriteC(c)||(!isAdmin()&&(!me.region||(me.regi
     Object.assign(o,{createdAt:x.createdAt||now,updatedAt:now,createdBy:x.createdBy||me.uid,createdByName:x.createdByName||me.name,updatedBy:me.uid,updatedByName:me.name});
     if(id&&canVerify(x)){o.status=x.status||"pending";if(x.verifiedBy){o.verifiedBy=x.verifiedBy;o.verifiedByName=x.verifiedByName||"";o.verifiedAt=x.verifiedAt}}
     else o.status="pending";
-    if(c==="mosques")mosqueReviewState(o,!!id&&canVerify(x));
+    if(protectedForm)mosqueReviewState(o,!!id&&canVerify(x));
     if(photoData||x.hasPhoto)o.hasPhoto=true;
     if(me.commune&&me.region===BAMAKO&&!isAdmin()){o.region=BAMAKO;o.commune=me.commune}
     const nid=id||newId();
     try{
-      await store.save(c,nid,o);if(c==="mosques"?(phoneChanged&&(!!phone||(isAdmin()&&!!id))):(phone||(isAdmin()&&id)))await store.savePhone(c,nid,phone);
+      await store.save(c,nid,o);if(protectedForm?(phoneChanged&&(!!phone||(isAdmin()&&!!id))):(phone||(isAdmin()&&id)))await store.savePhone(c,nid,phone);
       if(photoData)await store.savePhoto(pkey(c,nid),photoData);
       logAct(id?"edit":"add",c,nid,o.name,id?x:null);
       ls.set("csm-lastloc",{region:o.region,commune:o.commune,quarter:o.quarter});
       toast(navigator.onLine?t("saved"):t("savedOffline"));
-      if(!id){if(c==="mosques")e.target.dataset.saved="1";ls.set(c==="mosques"?mosqueDraftKey(me.uid):"csm-draft-"+c,null)}if(again)APP.form(c);else dlg.close();
+      if(!id){if(c==="mosques"||c==="duat")e.target.dataset.saved="1";ls.set(c==="mosques"?mosqueDraftKey(me.uid):c==="duat"?preacherDraftKey(me.uid):"csm-draft-"+c,null)}if(again)APP.form(c);else dlg.close();
     }catch(err){$("#ferr").textContent=errMsg(err)}
   };
   if(!dlg.open)dlg.showModal();
@@ -2593,15 +2656,15 @@ function renderBnav(){const el=$("#bnav");if(!el||!me)return;
 // إغلاق القائمة الجانبية عند اختيار صفحة على الهاتف
 addEventListener("hashchange",()=>document.body.classList.remove("open"));
 // مسودة تلقائية لنموذج الإضافة: لا يضيع ما كُتب إذا انقطع الاتصال أو أُغلق النموذج خطأً
-{const _form=APP.form;APP.form=(c,id)=>{const before=$("#frm");_form(c,id);if(id||c==="offices")return;const f=$("#frm");if(!f||f===before)return;const key=c==="mosques"?mosqueDraftKey(me.uid):"csm-draft-"+c;
-  const grab=()=>{const o={};f.querySelectorAll("input[id^=f_],select[id^=f_],textarea[id^=f_]").forEach(el=>{if(el.type==="file"||(c==="mosques"&&el.id==="f_phone"))return;if(el.type==="checkbox"){if(el.checked)(o[el.id+"[]"]=o[el.id+"[]"]||[]).push(el.value)}else if(el.value)o[el.id]=el.value});return o};
+{const _form=APP.form;APP.form=(c,id)=>{const before=$("#frm");_form(c,id);if(id||c==="offices")return;const f=$("#frm");if(!f||f===before)return;const key=c==="mosques"?mosqueDraftKey(me.uid):c==="duat"?preacherDraftKey(me.uid):"csm-draft-"+c;
+  const grab=()=>{const o={};f.querySelectorAll("input[id^=f_],select[id^=f_],textarea[id^=f_]").forEach(el=>{if(el.type==="file"||(c==="mosques"&&el.id==="f_phone")||(c==="duat"&&el.id==="f_phone"))return;if(el.type==="checkbox"){if(el.checked)(o[el.id+"[]"]=o[el.id+"[]"]||[]).push(el.value)}else if(el.value)o[el.id]=el.value});return o};
   const d=ls.get(key,null);
   if(d&&d.f_name){const bar=document.createElement("div");bar.className="banner draftb";bar.innerHTML=`📝 ${t("draftQ")} <b>${esc(d.f_name)}</b> <button type="button" class="bp sm">${t("draftUse")}</button> <button type="button" class="bs sm">${t("draftDrop")}</button>`;
     f.querySelector(".db").prepend(bar);
     bar.querySelector(".bp").onclick=()=>{const rg=$("#f_region");if(d.f_region&&rg&&!rg.disabled){rg.value=d.f_region;rg.onchange&&rg.onchange({target:rg})}
-      Object.entries(d).forEach(([k,v])=>{if(k.endsWith("[]")){f.querySelectorAll(`input[type=checkbox][id="${k.slice(0,-2)}"]`).forEach(el=>el.checked=v.includes(el.value));return}if(k==="f_region")return;const el=document.getElementById(k);if(el&&!el.disabled&&!(c==="mosques"&&k==="f_phone"))el.value=v});bar.remove()};
+      Object.entries(d).forEach(([k,v])=>{if(k.endsWith("[]")){f.querySelectorAll(`input[type=checkbox][id="${k.slice(0,-2)}"]`).forEach(el=>el.checked=v.includes(el.value));return}if(k==="f_region")return;const el=document.getElementById(k);if(el&&!el.disabled&&!(c==="mosques"&&k==="f_phone")&&!(c==="duat"&&k==="f_phone"))el.value=v});bar.remove()};
     bar.querySelector(".bs").onclick=()=>{ls.set(key,null);bar.remove()}}
-  let tm;f.addEventListener("input",()=>{clearTimeout(tm);tm=setTimeout(()=>{if(c==="mosques"&&f.dataset.saved==="1")return;const o=grab();if(o.f_name)ls.set(key,o)},600)})}}
+  let tm;f.addEventListener("input",()=>{clearTimeout(tm);tm=setTimeout(()=>{if((c==="mosques"||c==="duat")&&f.dataset.saved==="1")return;const o=grab();if(o.f_name)ls.set(key,o)},600)})}}
 // الوضع الليلي
 const applyDark=on=>{document.documentElement.classList.toggle("dark",!!on);const b=$("#darkb");if(b)b.textContent=on?"☀️":"🌙"};
 APP.dark=()=>{const on=!document.documentElement.classList.contains("dark");ls.set("csm-dark",on);applyDark(on)};
@@ -2825,7 +2888,7 @@ function renderPrivacy(){
 /* ====== نسخة احتياطية كاملة واستعادتها ====== */
 Object.assign(S,{
  bkT:["النسخة الاحتياطية","Sauvegarde"],
- bkInfo:["ينزّل كل بيانات الدليل (المؤسسات، الأرقام، البطاقات، الأخبار، الإعدادات) في ملف واحد تحفظه في مكان آمن. يُنصح بنسخة كل أسبوع.","Télécharge toutes les données (fiches, numéros, cartes, actualités, réglages) dans un seul fichier. Une sauvegarde par semaine est conseillée."],
+ bkInfo:["يحفظ سجلات المؤسسات وأرقام الاتصال والبطاقات والأخبار والإعدادات. لا يشمل الحسابات أو سجلات العمليات أو الأرشيف الإداري الخاص للمساجد؛ احفظ الملف في مكان آمن.","Sauvegarde les fiches, contacts, cartes, actualités et réglages. Les comptes, journaux et archives administratives privées des mosquées sont exclus ; conservez le fichier en lieu sûr."],
  bkPh:["مع الصور (أثقل حجماً وأبطأ)","Avec les photos (plus lourd)"],
  bkB:["💾 نسخة احتياطية الآن","💾 Sauvegarder maintenant"],
  bkR:["♻️ استعادة من نسخة","♻️ Restaurer une sauvegarde"],
@@ -2864,22 +2927,42 @@ APP.backup=async(auto)=>{
   dl(`CSM-backup-${day}.json`,JSON.stringify(out),"application/json");
   ls.set("csm-lastbackup",Date.now());toast(t("bkDone",{n:fmt(n)}));render();
 };
+let restoreInProgress=false;
+function backupRestoreJobs(b,categories,target,isImage){
+  const obj=x=>x!==null&&typeof x==="object"&&!Array.isArray(x);
+  const id=x=>typeof x==="string"&&x.length>0&&x.length<=1500&&!x.includes("/")&&x!=="."&&x!==".."&&!/^__.*__$/.test(x);
+  const need=ok=>{if(!ok)throw Error("Invalid backup")};
+  need(obj(b)&&b.app==="csm-dalil"&&obj(b.data));
+  const jobs=[],seen=new Set();
+  const add=(kind,key,fn)=>{const k=kind+":"+key;need(!seen.has(k));seen.add(k);jobs.push(fn)};
+  const rows=(a,fn)=>{need(Array.isArray(a));a.forEach(x=>{need(obj(x)&&id(x.id));fn(x)})};
+  for(const c of categories)if(Object.hasOwn(b.data,c))rows(b.data[c],x=>{const {id:key,...o}=x;need(typeof o.name==="string"&&o.name.trim().length>0);add(c,key,()=>target.save(c,key,o,true))});
+  const pairs=(v,fn)=>{if(v===undefined)return;need(obj(v));Object.entries(v).forEach(([k,d])=>fn(k,d))};
+  pairs(b.phones,(k,p)=>{const i=k.indexOf("__"),c=k.slice(0,i),key=k.slice(i+2);need(i>0&&categories.includes(c)&&id(key)&&typeof p==="string"&&p.length<=40);if(p)add("phone",k,()=>target.savePhone(c,key,p,true))});
+  if(b.cards!==undefined)rows(b.cards,x=>add("cards",x.id,()=>target.saveCard(x.id,x,true)));
+  if(b.news!==undefined)rows(b.news,x=>{const {id:key,...o}=x;add("news",key,()=>target.saveNews(key,o,true))});
+  pairs(b.photos,(k,d)=>{const i=k.indexOf("__"),c=k.slice(0,i),key=k.slice(i+2);need(i>0&&id(key)&&(categories.includes(c)||c==="cards"||(c==="site"&&["sig","stamp"].includes(key)))&&isImage(d));add("photo",k,()=>target.savePhoto(k,d,true))});
+  if(b.config!==undefined){need(obj(b.config));for(const k of ["site","lists"])if(Object.hasOwn(b.config,k)){need(obj(b.config[k]));add("config",k,()=>target.saveConfig(k,b.config[k],true))}}
+  return jobs;
+}
+async function executeRestoreJobs(jobs,allowed,progress){
+  let ok=0,failed=0;
+  for(const job of jobs){if(!allowed())break;try{await job();ok++}catch(e){failed++}progress(ok+failed,jobs.length)}
+  return {ok,failed,remaining:jobs.length-ok-failed};
+}
 APP.restore=async inp=>{
-  const f=inp.files&&inp.files[0];inp.value="";if(!f||!isAdmin())return;
-  let b;try{b=JSON.parse(await f.text())}catch(e){toast(t("bkBad"));return}
-  if(!b||b.app!=="csm-dalil"||typeof b.data!=="object"){toast(t("bkBad"));return}
-  const jobs=[];
-  ALLC.forEach(c=>(Array.isArray(b.data[c])?b.data[c]:[]).forEach(x=>{if(x&&x.id){const o={...x};delete o.id;jobs.push(()=>store.save(c,x.id,o))}}));
-  Object.entries(b.phones||{}).forEach(([k,p])=>{const i=k.indexOf("__");if(i>0&&p)jobs.push(()=>store.savePhone(k.slice(0,i),k.slice(i+2),p))});
-  (b.cards||[]).forEach(x=>{if(x&&x.id)jobs.push(()=>store.saveCard(x.id,x))});
-  (b.news||[]).forEach(x=>{if(x&&x.id){const o={...x};delete o.id;jobs.push(()=>store.saveNews(x.id,o))}});
-  Object.entries(b.photos||{}).forEach(([k,d])=>{if(okImg(d))jobs.push(()=>store.savePhoto(k,d))});
-  if(b.config&&b.config.site)jobs.push(()=>store.saveConfig("site",b.config.site));
-  if(b.config&&b.config.lists)jobs.push(()=>store.saveConfig("lists",b.config.lists));
-  if(!jobs.length){toast(t("bkBad"));return}
-  if(!await ask(t("bkQ",{n:fmt(jobs.length)})))return;
-  let i=0;for(const j of jobs){try{await j()}catch(e){}i++;if(i%25===0)toast(t("bkRun",{i:fmt(i),n:fmt(jobs.length)}))}
-  toast(t("bkRDone",{n:fmt(jobs.length)}));
+  const f=inp.files&&inp.files[0];inp.value="";if(!f||!isAdmin()||restoreInProgress)return;
+  if(!navigator.onLine||pendingWrites){toast(L(["اتصل بالإنترنت وانتظر إرسال التغييرات قبل الاستعادة.","Connectez-vous et attendez la synchronisation avant la restauration."]));return}
+  const uid=me.uid,target=store,allowed=()=>isAdmin()&&me.uid===uid&&store===target&&navigator.onLine;
+  restoreInProgress=true;
+  try{
+    let jobs;try{jobs=backupRestoreJobs(JSON.parse(await f.text()),ALLC,target,okImg)}catch(e){toast(t("bkBad"));return}
+    if(!jobs.length){toast(t("bkBad"));return}
+    if(!allowed()||!await ask(t("bkQ",{n:fmt(jobs.length)}))||!allowed())return;
+    const result=await executeRestoreJobs(jobs,allowed,(i,n)=>{if(i%25===0)toast(t("bkRun",{i:fmt(i),n:fmt(n)}))});
+    if(!result.failed&&!result.remaining)toast(t("bkRDone",{n:fmt(result.ok)}));
+    else toast(L([`الاستعادة غير مكتملة: نجح ${fmt(result.ok)}، فشل ${fmt(result.failed)}، لم يُنفَّذ ${fmt(result.remaining)}.`,`Restauration incomplète : ${fmt(result.ok)} réussies, ${fmt(result.failed)} échouées, ${fmt(result.remaining)} non exécutées.`]));
+  }finally{restoreInProgress=false}
 };
 {const _b=banner;banner=()=>{let h=_b();
   if(isAdmin()&&!DEMO&&view==="home"){const n=bkDaysAgo(),total=ALLC.reduce((a,c)=>a+data[c].length,0);
@@ -3111,7 +3194,7 @@ APP.newsDel=async id=>{if(await ask(t("newsDelAsk"))){store.delNews(id);toast(t(
    - يتحقق التطبيق من وجود نسخة جديدة عند الفتح، وعند الرجوع إليه، وكل 20 دقيقة.
    - إن وُجدت: يتحدّث تلقائياً إن لم يكن المستخدم يكتب في نموذج، وإلا يظهر شريط «تحديث الآن».
    - زر «🔄 تحديث التطبيق» في القائمة يفرض أحدث نسخة فوراً. */
-const APP_VERSION="91";
+const APP_VERSION="92";
 Object.assign(S,{
  updAvail:["✨ يتوفر تحديث جديد للتطبيق","✨ Une nouvelle version est disponible"],updNow:["تحديث الآن","Mettre à jour"],
  updBtn:["🔄 تحديث التطبيق","🔄 Mettre à jour l'app"],updDone:["✅ تم تحديث التطبيق إلى الإصدار {v}","✅ Application mise à jour (version {v})"],
@@ -3123,6 +3206,7 @@ let _refreshing=false,_checkPromise=null,_targetVersion="",_lastCheck=0;
 function updateVersion(v){return typeof v==="string"&&/^[1-9]\d{0,8}$/.test(v)?Number(v):null}
 function updateDecision(remote,local){const r=updateVersion(remote),l=updateVersion(local);return r===null||l===null||r<l?"unknown":r===l?"current":"new"}
 function updateBusy(){
+ if(typeof restoreInProgress!=="undefined"&&restoreInProgress)return true;
  if(document.getElementById("dlg")?.open)return true;
  if(["quick","settings","import","unify"].includes(view))return true;
  if(document.querySelector('#af input:focus, textarea:focus, input:focus, select:focus'))return true;
@@ -3150,6 +3234,7 @@ function updBanner(v=_targetVersion,force=false){
 }
 async function hardRefresh(v=_targetVersion,manual=false){
  if(_refreshing||updateDecision(v,APP_VERSION)!=="new")return;
+ if(typeof restoreInProgress!=="undefined"&&restoreInProgress){updBanner(v);return}
  if(busy()){
   updBanner(v);
   if(!manual||!confirm(L(["سيُعاد تحميل التطبيق وقد تفقد البيانات غير المحفوظة. هل تريد التحديث الآن؟","L’application va être rechargée. Les données non enregistrées peuvent être perdues. Mettre à jour maintenant ?"])))return;

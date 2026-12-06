@@ -1,5 +1,5 @@
 // Service worker: يجلب أحدث نسخة أولاً متى توفّر الإنترنت، ويستعمل النسخة المحفوظة دون اتصال
-const VERSION = "csm-v91";
+const VERSION = "csm-v92";
 // Separate namespace prevents V89 clients from deleting the new shell.
 const CACHE = "csm-shell-"+VERSION.slice(4);
 // Legacy cache pattern: ^csm-v[0-9]+$
