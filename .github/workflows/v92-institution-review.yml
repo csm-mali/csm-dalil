@@ -33,6 +33,7 @@ jobs:
           node tests/v91-public-update.cjs
           node tests/v92-offline-shell.cjs
           node tests/v92-institution-form.cjs
+          node tests/v92-backup-restore.cjs
   emulator:
     if: github.ref == 'refs/heads/feature/v92-institution-unification' || (github.event_name == 'pull_request' && github.head_ref == 'feature/v92-institution-unification' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
