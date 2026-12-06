@@ -20,11 +20,11 @@ async function runOfflineChecks(source,URLImpl=URL) {
  new Function('self','caches','Request','Response','fetch','URL',source)(self,caches,Req,{error:()=>({ok:false})},network,URLImpl);
  const version=/const VERSION = "csm-v(\d+)"/.exec(source)[1],current='csm-shell-v'+version;
  const dispatch=async(k,props={})=>{let p;events[k]({...props,waitUntil:v=>p=v,respondWith:v=>p=v});return await p;};
- await caches.open('csm-v89');await caches.open('csm-shell-v90');await caches.open('csm-shell-v'+(Number(version)+1));await caches.open('other-app');
+ await caches.open('csm-v89');await caches.open('csm-shell-v'+(Number(version)-1));await caches.open('csm-shell-v'+(Number(version)+1));await caches.open('other-app');
  await dispatch('install');
  check(skipped===1,'install calls skipWaiting');check(entries.get(current).size>=10,'shell precached');
  await dispatch('activate');
- check(claimed===1,'clients claimed');check(!entries.has('csm-v89')&&!entries.has('csm-shell-v90'),'obsolete caches removed');
+ check(claimed===1,'clients claimed');check(!entries.has('csm-v89')&&!entries.has('csm-shell-v'+(Number(version)-1)),'obsolete caches removed');
  check(entries.has('other-app')&&entries.has('csm-shell-v'+(Number(version)+1)),'foreign and newer caches preserved');
  online=false;
  check((await dispatch('fetch',{request:new Req('./app.js?bust=1')})).ok,'offline cache-busted asset');
