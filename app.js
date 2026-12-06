@@ -1018,8 +1018,8 @@ const dlg=$("#dlg");$("#dx").onclick=()=>dlg.close();
 function communesFor(region){const s=new Set(officialCommunes(region));allRows().forEach(({x})=>{if(x.commune&&(!region||x.region===region))s.add(x.commune)});return [...s].sort((a,b)=>a.localeCompare(b))}
 function inputFor(f,v,ctx){
   const id="f_"+f.k,req=f.req?"required":"";
-  if(f.t==="sel"){const options=(f.k==="region"&&!ctx.editing&&!isAdmin()&&me.region)?[me.region]:f.o;const legacy=(ctx.category==="mosques"||ctx.category==="schools"||ctx.category==="centers"||ctx.category==="assoc"||ctx.category==="duat")&&ctx.editing&&typeof v==="string"&&v&&!options.includes(v)?[v]:[];return `<select id="${id}" ${req}><option value="">${ctx.category==="mosques"&&!f.req?L(["غير معلوم","Non renseigné"]):t("choose")}</option>${[...options,...legacy].map(o=>`<option value="${esc(o)}" ${v===o?"selected":""}>${esc(tv(o))}</option>`).join("")}</select>`;}
-  if(f.t==="chk"){const options=(ctx.category==="mosques"||ctx.category==="assoc"||ctx.category==="duat")&&ctx.editing&&Array.isArray(v)?[...new Set([...f.o,...v.filter(x=>typeof x==="string")])]:f.o;return `<div class="chk" id="${id}">${options.map(o=>`<label><input type="checkbox" value="${esc(o)}" ${(v||[]).includes(o)?"checked":""}>${esc(tv(o))}</label>`).join("")}</div>`;}
+  if(f.t==="sel"){const options=(f.k==="region"&&!ctx.editing&&!isAdmin()&&me.region)?[me.region]:f.o;const legacy=(ctx.category==="mosques"||ctx.category==="schools"||ctx.category==="centers"||ctx.category==="assoc"||ctx.category==="duat"||ctx.category==="media")&&ctx.editing&&typeof v==="string"&&v&&!options.includes(v)?[v]:[];return `<select id="${id}" ${req}><option value="">${ctx.category==="mosques"&&!f.req?L(["غير معلوم","Non renseigné"]):t("choose")}</option>${[...options,...legacy].map(o=>`<option value="${esc(o)}" ${v===o?"selected":""}>${esc(tv(o))}</option>`).join("")}</select>`;}
+  if(f.t==="chk"){const options=(ctx.category==="mosques"||ctx.category==="assoc"||ctx.category==="duat"||ctx.category==="media")&&ctx.editing&&Array.isArray(v)?[...new Set([...f.o,...v.filter(x=>typeof x==="string")])]:f.o;return `<div class="chk" id="${id}">${options.map(o=>`<label><input type="checkbox" value="${esc(o)}" ${(v||[]).includes(o)?"checked":""}>${esc(tv(o))}</label>`).join("")}</div>`;}
   if(f.t==="area")return `<textarea id="${id}" rows="3">${esc(v)}</textarea>${ctx.category==="duat"&&f.k==="notes"?`<div class="hint">${L(["قد تظهر الملاحظات بعد اعتماد السجل؛ لا تكتب فيها معلومات شخصية أو أرقام هواتف.","Les remarques peuvent être publiques après validation ; n’y inscrivez aucune donnée personnelle ni numéro de téléphone."])}</div>`:""}`;
   if(f.t==="time")return `<input id="${id}" type="time" value="${esc(v)}" dir="ltr">`;
   if(f.t==="link"){const names=[...new Set([...data.mosques,...data.assoc].map(x=>x.name))].sort();return `<input id="${id}" list="dl_${f.k}" value="${esc(v)}" autocomplete="off"><datalist id="dl_${f.k}">${names.map(o=>`<option value="${esc(o)}">`).join("")}</datalist>`}
@@ -1103,6 +1103,10 @@ function associationValidation(key,value,year=new Date().getFullYear()){
   if(key==="members"&&value!==""&&value!=null&&(!/^\d+$/.test(value)||!Number.isSafeInteger(Number(value))))return "count";
   return mosqueValidation(key,value,year);
 }
+function mediaValidation(key,value){
+  if(key==="hours"&&value!==""&&value!=null&&(!/^\d+$/.test(value)||!Number.isSafeInteger(Number(value))||Number(value)>168))return "hours";
+  return mosqueValidation(key,value);
+}
 function preacherNewScope(record,account,admin){
   if(admin)return record;
   record.region=account.region;
@@ -1129,7 +1133,7 @@ APP.form=(c,id)=>{if(!CATS[c]||!canWriteC(c)||(!isAdmin()&&(!me.region||(me.regi
   // مشرف/مندوب مخصّص لمديرية: المديرية مثبّتة في كل سجل جديد
   if(!id&&!isAdmin()&&me.commune&&me.region===BAMAKO){vals.region=BAMAKO;vals.commune=me.commune}
   const ctx={editing:!!id,region:vals.region,category:c};
-  const protectedForm=c==="mosques"||c==="schools"||c==="centers"||c==="assoc"||c==="duat";
+  const protectedForm=c==="mosques"||c==="schools"||c==="centers"||c==="assoc"||c==="duat"||c==="media";
   const fs=fieldsOf(c);
   const sect=k=>k==="region"&&c!=="duat"?`<h4>📍 ${t("secLoc")}</h4>`:k===CATS[c].fields[1].k?`<h4>📝 ${t("secData")}</h4>`:k==="phone"?`<h4>☎️ ${t("secContact")}</h4>`:"";
   const ESS=["name","name_fr","region","commune","city","quarter","landmark","gps",CATS[c].fields[1].k,...[]];
@@ -1167,7 +1171,7 @@ APP.form=(c,id)=>{if(!CATS[c]||!canWriteC(c)||(!isAdmin()&&(!me.region||(me.regi
       if(protectedForm){
         const rawValue=mosqueRaw(f,el),changed=!id||mosqueChanged(mosqueInitial[f.k],rawValue);
         if(f.req&&!rawValue){$("#ferr").textContent=t("fill")+L(f.l);$("#w_"+f.k).classList.add("bad");el.focus();return}
-        if(changed){const invalid=c==="assoc"?associationValidation(f.k,rawValue):c==="centers"?centerValidation(f.k,rawValue):c==="schools"?schoolValidation(f.k,rawValue):mosqueValidation(f.k,rawValue);if(invalid){const messages={count:["أدخل عددًا صحيحًا غير سالب أو اترك الخانة فارغة.","Saisissez un entier positif ou nul, ou laissez le champ vide."],name:[c==="duat"?"الاسم الكامل لا يتجاوز ٢٠٠ حرف.":c==="assoc"?"اسم الجمعية لا يتجاوز ٢٠٠ حرف.":c==="centers"?"اسم المركز لا يتجاوز ٢٠٠ حرف.":c==="schools"?"اسم المدرسة لا يتجاوز ٢٠٠ حرف.":"اسم المسجد لا يتجاوز ٢٠٠ حرف.","Le nom ne doit pas dépasser 200 caractères."],capacity:["السعة عدد صحيح موجب أو تُترك فارغة.","La capacité doit être un entier positif ou rester vide."],founded:["أدخل سنة تأسيس صحيحة أو اتركها فارغة.","Saisissez une année valide ou laissez vide."],gps:["أدخل إحداثيين صحيحين: خط العرض ثم خط الطول.","Saisissez deux coordonnées valides : latitude puis longitude."]};$("#ferr").textContent=L(messages[invalid]);const more=el.closest("details");if(more)more.open=true;$("#w_"+f.k).classList.add("bad");el.focus();return}}
+        if(changed){const invalid=c==="media"?mediaValidation(f.k,rawValue):c==="assoc"?associationValidation(f.k,rawValue):c==="centers"?centerValidation(f.k,rawValue):c==="schools"?schoolValidation(f.k,rawValue):mosqueValidation(f.k,rawValue);if(invalid){const messages={hours:["ساعات البث الأسبوعية عدد صحيح من ٠ إلى ١٦٨، أو تُترك الخانة فارغة.","Le nombre d’heures hebdomadaires doit être un entier entre 0 et 168, ou rester vide."],count:["أدخل عددًا صحيحًا غير سالب أو اترك الخانة فارغة.","Saisissez un entier positif ou nul, ou laissez le champ vide."],name:[c==="media"?"اسم المؤسسة الإعلامية لا يتجاوز ٢٠٠ حرف.":c==="duat"?"الاسم الكامل لا يتجاوز ٢٠٠ حرف.":c==="assoc"?"اسم الجمعية لا يتجاوز ٢٠٠ حرف.":c==="centers"?"اسم المركز لا يتجاوز ٢٠٠ حرف.":c==="schools"?"اسم المدرسة لا يتجاوز ٢٠٠ حرف.":"اسم المسجد لا يتجاوز ٢٠٠ حرف.","Le nom ne doit pas dépasser 200 caractères."],capacity:["السعة عدد صحيح موجب أو تُترك فارغة.","La capacité doit être un entier positif ou rester vide."],founded:["أدخل سنة تأسيس صحيحة أو اتركها فارغة.","Saisissez une année valide ou laissez vide."],gps:["أدخل إحداثيين صحيحين: خط العرض ثم خط الطول.","Saisissez deux coordonnées valides : latitude puis longitude."]};$("#ferr").textContent=L(messages[invalid]);const more=el.closest("details");if(more)more.open=true;$("#w_"+f.k).classList.add("bad");el.focus();return}}
         if(f.priv)phoneChanged=changed;
         if(!changed&&!f.priv)continue;
         if(!id&&!f.priv&&["operatingStatus","mosqueActivities","mosqueAffiliations"].includes(f.k)&&(rawValue===""||(Array.isArray(rawValue)&&rawValue.length===0)))continue;
