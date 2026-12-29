@@ -220,7 +220,7 @@ let me=null;
 let store=null;
 let view;try{view=decodeURIComponent(location.hash.slice(1))||"home"}catch(e){view="home"};
 let filt={q:"",region:"",status:"",commune:"",city:""};
-let pendingWrites=0;
+let pendingWrites=0,syncFailures=0,syncConfirmed=false;
 const isAdmin=()=>!!me&&me.role==="admin"&&(!me.suspended||me.owner===true);
 const canWrite=()=>isAdmin()||!!me&&!me.suspended&&(me.role==="contributor"||me.role==="regadmin");
 const isRegAdmin=()=>!!me&&!me.suspended&&me.role==="regadmin";
@@ -380,6 +380,9 @@ function LocalStore(){
     async getPublicMosque(id){const x=db.mosques?.[id];return x&&x.status==="verified"?{...x,id}:null},
     async getMosqueAdmin(id){if(!privateMosqueAllowed())throw Error("Denied");const d=demoPrivateMosques.get(id);return {data:d||{},revision:d?.revision||0}},
     async saveMosqueAdmin(id,d,expected){if(!privateMosqueAllowed()||!privateMosqueValidate(d)||!db.mosques?.[id])throw Error("Denied");const prev=demoPrivateMosques.get(id);if((prev?.revision||0)!==expected.revision)throw Error("Conflict");demoPrivateMosques.set(id,{...d,revision:expected.revision+1})},
+    async backupCollection(c){return Object.entries(db[c]||{}).map(([id,v])=>c==="contacts"?{id,phone:v}:{...v,id})},
+    async backupPhoto(k){return (db.photos||{})[k]||null},
+    async restoreRecord(c,id,o){return this.save(c,id,o,true)},
     save(c,id,o){(db[c]=db[c]||{})[id]=o;persist();emit();return Promise.resolve()},
     savePhone(c,id,p){db.contacts=db.contacts||{};if(p)db.contacts[pkey(c,id)]=p;else delete db.contacts[pkey(c,id)];persist();emit();return Promise.resolve()},
     remove(c,id){if(db[c])delete db[c][id];if(db.contacts)delete db.contacts[pkey(c,id)];persist();emit();return Promise.resolve()},
@@ -437,7 +440,7 @@ async function FirebaseStore(){
   const stopProfile=()=>{if(profileUnsub){try{profileUnsub()}catch(e){}profileUnsub=null}};
   const clearData=()=>{ALLC.forEach(c=>{data[c]=[];raw[c]=[]});phones={};users=[];logs=[];reports=[];cards=[];news=[]};
   const closePrivateView=()=>{closePrivateMosque();if(dlg.open)dlg.close();if(!view.startsWith("verify/")&&!view.startsWith("i/mosques/")){view="home";if(location.hash!=="#home")location.hash="home"}};
-  const track=p=>{pendingWrites++;syncBadge();return p.finally(()=>{pendingWrites--;syncBadge()})};
+  const track=p=>{const epoch=authEpoch;pendingWrites++;syncBadge();return p.then(value=>{if(epoch===authEpoch)syncConfirmed=true;return value}).catch(e=>{if(epoch===authEpoch)syncFailures++;throw e}).finally(()=>{pendingWrites--;syncBadge()})};
   // الكتابة: لا ننتظر الخادم (يعمل دون اتصال)، ونُظهر الخطأ إن رفضته القواعد
   const fire=(p,confirmed=false)=>{const tracked=track(p);if(confirmed)return tracked;tracked.catch(e=>toast(errMsg(e)));return Promise.resolve()};
 
@@ -495,7 +498,7 @@ async function FirebaseStore(){
       try{await A.getRedirectResult(auth)}catch(e){authMsg(authErr(e))}
       A.onAuthStateChanged(auth,async u=>{
         const epoch=++authEpoch;
-        stopProfile();stopAll();clearData();
+        syncFailures=0;syncConfirmed=false;stopProfile();stopAll();clearData();
         if(me)closePrivateView();
         else if(dlg.open)dlg.close();
         me=null;renderAuth();
@@ -544,6 +547,29 @@ async function FirebaseStore(){
     async getPublicMosque(id){try{const snap=await F.getDocFromServer(F.doc(fs,"mosques",id));if(snap.metadata.fromCache||snap.metadata.hasPendingWrites)throw Error("Unconfirmed public record");const x=snap.exists()?snap.data():null;return x&&x.status==="verified"?{...x,id}:null}catch(e){if(e.code==="permission-denied"||e.code==="not-found")return null;throw e}},
     getMosqueAdmin(id){return privateMosqueRequest(id,"GET")},
     saveMosqueAdmin(id,d,expected){if(!privateMosqueValidate(d)||!Number.isSafeInteger(expected.revision)||expected.revision<0)throw Error("Invalid profile");const row={...d,revision:expected.revision+1,updatedBy:me.uid,updatedAt:new Date().toISOString()};return privateMosqueRequest(id,"PATCH",{fields:Object.fromEntries(Object.entries(row).map(([k,v])=>[k,privateMosqueEncode(v)]))},expected)},
+    async backupCollection(c){
+      if(!isAdmin()||!auth.currentUser||auth.currentUser.uid!==me.uid)throw Error("Denied");
+      const s=await F.getDocsFromServer(F.collection(fs,c));
+      if(s.metadata.fromCache||s.metadata.hasPendingWrites)throw Error("Unconfirmed backup");
+      return s.docs.map(d=>({...d.data(),id:d.id}));
+    },
+    async backupPhoto(k){
+      if(!isAdmin()||!auth.currentUser||auth.currentUser.uid!==me.uid)throw Error("Denied");
+      const s=await F.getDocFromServer(F.doc(fs,"photos",k));
+      if(s.metadata.fromCache||s.metadata.hasPendingWrites)throw Error("Unconfirmed photo");
+      return s.exists()?s.data().data:null;
+    },
+    async restoreRecord(c,id,o){
+      const uid=me?.uid,epoch=authEpoch,ref=F.doc(fs,c,id);
+      const allowed=()=>isAdmin()&&me.uid===uid&&auth.currentUser?.uid===uid&&epoch===authEpoch&&navigator.onLine;
+      const transact=fn=>F.runTransaction(fs,async tx=>{
+        if(!allowed())throw Error("Denied");
+        const snap=await tx.get(ref);
+        if(!allowed())throw Error("Denied");
+        return fn(snap.exists()?snap.data():null,value=>tx.set(ref,value));
+      });
+      return track(restoreInstitutionRecord(o,transact,allowed));
+    },
     save(c,id,o,confirmed=false){return fire(F.setDoc(F.doc(fs,c,id),o),confirmed)},
     savePhone(c,id,p,confirmed=false){const r=F.doc(fs,"contacts",pkey(c,id));return fire(p?F.setDoc(r,{phone:p,cat:c,ref:id}):(isAdmin()?F.deleteDoc(r):F.setDoc(r,{phone:"",cat:c,ref:id})),confirmed)},
     remove(c,id){fire(F.deleteDoc(F.doc(fs,c,id)));if(phones[pkey(c,id)])fire(F.deleteDoc(F.doc(fs,"contacts",pkey(c,id))));return Promise.resolve()},
@@ -623,8 +649,9 @@ function syncBadge(){
   const s=$("#sync");if(!s)return;
   if(DEMO){s.hidden=false;s.className="";s.textContent=t("demo");return}
   const off=!navigator.onLine;
-  s.hidden=!(off||pendingWrites);s.className=off?"off":"";
-  s.textContent=off?(pendingWrites?t("offPend",{n:fmt(pendingWrites)}):t("offline")):t("sending",{n:fmt(pendingWrites)});
+  s.hidden=!(off||pendingWrites||syncFailures||syncConfirmed);s.className=off||syncFailures?"off":"";
+  s.textContent=off?(pendingWrites?t("offPend",{n:fmt(pendingWrites)}):t("offline")):pendingWrites?t("sending",{n:fmt(pendingWrites)}):syncConfirmed&&!syncFailures?L(["✓ آخر عمليات الحفظ مؤكدة من الخادم","✓ Dernières opérations confirmées par le serveur"]):"";
+  if(syncFailures)s.textContent+=(s.textContent?" · ":"")+L(["⚠️ تعذّر تأكيد بعض العمليات؛ راجع البيانات قبل تكرار الإدخال.","⚠️ Certaines opérations n’ont pas été confirmées ; vérifiez les données avant de les ressaisir."]);
 }
 addEventListener("online",syncBadge);addEventListener("offline",syncBadge);
 let deferredPrompt=null;
@@ -1231,7 +1258,7 @@ APP.form=(c,id)=>{if(!CATS[c]||!canWriteC(c)||(!isAdmin()&&(!me.region||(me.regi
       if(photoData)await store.savePhoto(pkey(c,nid),photoData);
       logAct(id?"edit":"add",c,nid,o.name,id?x:null);
       ls.set("csm-lastloc",{region:o.region,commune:o.commune,quarter:o.quarter});
-      toast(navigator.onLine?t("saved"):t("savedOffline"));
+      toast(DEMO?t("saved"):navigator.onLine?L(["طُلب الحفظ؛ راقب حالة المزامنة للتأكد.","Enregistrement demandé ; vérifiez la synchronisation."]):L(["طلب الحفظ في الانتظار حتى عودة الاتصال.","Enregistrement en attente de reconnexion."]));
       if(!id){if(c==="mosques"||c==="duat")e.target.dataset.saved="1";ls.set(c==="mosques"?mosqueDraftKey(me.uid):c==="duat"?preacherDraftKey(me.uid):"csm-draft-"+c,null)}if(again)APP.form(c);else dlg.close();
     }catch(err){$("#ferr").textContent=errMsg(err)}
   };
@@ -2888,13 +2915,13 @@ function renderPrivacy(){
 /* ====== نسخة احتياطية كاملة واستعادتها ====== */
 Object.assign(S,{
  bkT:["النسخة الاحتياطية","Sauvegarde"],
- bkInfo:["يحفظ سجلات المؤسسات وأرقام الاتصال والبطاقات والأخبار والإعدادات. لا يشمل الحسابات أو سجلات العمليات أو الأرشيف الإداري الخاص للمساجد؛ احفظ الملف في مكان آمن.","Sauvegarde les fiches, contacts, cartes, actualités et réglages. Les comptes, journaux et archives administratives privées des mosquées sont exclus ; conservez le fichier en lieu sûr."],
+ bkInfo:["نسخة تشغيلية من البيانات المؤكدة في الخادم: المؤسسات والهواتف والبطاقات والأخبار وإعدادات الموقع والقوائم. ليست نسخة استعادة شاملة: الحسابات والصلاحيات وسجلات العمليات والبلاغات والعدادات ونطاق العرض والملفات الإدارية الخاصة مستثناة. احفظ الملف في مكان آمن.","Sauvegarde opérationnelle des données confirmées par le serveur : fiches, contacts, cartes, actualités et réglages du site et des listes. Elle exclut comptes, droits, journaux, signalements, compteurs, périmètre et dossiers privés. Conservez le fichier en lieu sûr."],
  bkPh:["مع الصور (أثقل حجماً وأبطأ)","Avec les photos (plus lourd)"],
  bkB:["💾 نسخة احتياطية الآن","💾 Sauvegarder maintenant"],
  bkR:["♻️ استعادة من نسخة","♻️ Restaurer une sauvegarde"],
- bkLast:["آخر نسخة: {d}","Dernière sauvegarde : {d}"],bkNever:["لم تؤخذ نسخة بعد","Aucune sauvegarde"],
+ bkLast:["آخر ملف أُنشئ على هذا الجهاز: {d}","Dernier fichier généré sur cet appareil : {d}"],bkNever:["لم تؤخذ نسخة بعد","Aucune sauvegarde"],
  bkWork:["جارٍ تجميع البيانات…","Préparation…"],
- bkDone:["✅ نُزّلت النسخة: {n} سجل","✅ Sauvegarde : {n} éléments"],
+ bkDone:["✅ أُنشئ ملف النسخة: {n} سجل. تحقق من التنزيل.","✅ Fichier généré : {n} éléments. Vérifiez le téléchargement."],
  bkBad:["هذا الملف ليس نسخة احتياطية للدليل","Ce fichier n'est pas une sauvegarde de l'annuaire"],
  bkQ:["ستُستعاد {n} سجلاً وتحلّ محل ما يحمل الرقم نفسه. متابعة؟","{n} éléments seront restaurés et remplaceront ceux ayant le même identifiant. Continuer ?"],
  bkRun:["جارٍ الاستعادة… {i}/{n}","Restauration… {i}/{n}"],
@@ -2912,21 +2939,70 @@ function backupBox(){
    <label class="chk"><input type="checkbox" ${ls.get("csm-autobk",true)===false?"":"checked"} onchange="APP.autoBk(this.checked)"> ${L(["نسخة احتياطية تلقائية كل أسبوع على هذا الجهاز (تُحفظ في التنزيلات عند فتح التطبيق)","Sauvegarde automatique chaque semaine sur cet appareil (dossier Téléchargements)"])}</label>
    <div class="tools"><button class="bp" onclick="APP.backup()">${t("bkB")}</button>
    <label class="bs btnl" style="cursor:pointer">${t("bkR")}<input type="file" accept=".json,application/json" hidden onchange="APP.restore(this)"></label></div></div>`}
+// Operational backup only: read confirmed data, not partial UI listeners or filtered records.
+function backupRecordData(row){const {id,...value}=row;return value}
+async function collectConfirmedBackup(target,categories,version,withPhotos,isImage,allowed,now){
+ const requireActive=()=>{if(!allowed())throw Error("Backup interrupted")};
+ const read=async c=>{requireActive();const rows=await target.backupCollection(c);requireActive();if(!Array.isArray(rows))throw Error("Invalid collection");return rows};
+ const out={app:"csm-dalil",v:version,at:now(),data:{},phones:{},cards:[],news:[],config:{},photos:{},backup:{schema:2,scope:"operational",images:withPhotos,excluded:["auth","users","logs","reports","counters","scope","mosque_admin"]}};
+ for(const c of categories)out.data[c]=await read(c);
+ for(const row of await read("contacts"))if(row.phone)out.phones[row.id]=row.phone;
+ out.cards=await read("cards");out.news=await read("news");
+ for(const row of await read("config"))if(["site","lists"].includes(row.id))out.config[row.id]=backupRecordData(row);
+ if(withPhotos){
+  const required=new Set();for(const c of categories)for(const row of out.data[c])if(row.hasPhoto)required.add(c+"__"+row.id);
+  for(const row of out.cards)if(row.hasPhoto)required.add("cards__"+row.id);
+  for(const k of [...required,"site__sig","site__stamp"]){
+   requireActive();const d=await target.backupPhoto(k);requireActive();
+   if(d===null&&!required.has(k))continue;
+   if(!isImage(d))throw Error("Missing or invalid photo");
+   out.photos[k]=d;
+  }
+ }
+ requireActive();return out;
+}
+let backupInProgress=false;
 APP.backup=async(auto)=>{
-  if(!isAdmin())return;
-  const withPh=auto!==true&&!!($("#bk_ph")&&$("#bk_ph").checked);toast(t("bkWork"));
-  const out={app:"csm-dalil",v:APP_VERSION,at:new Date().toISOString(),data:{},phones:{...phones},cards:cards.map(k=>({...k})),news:news.map(k=>({...k})),
-    config:{site:CONFIG.site||{},lists:CONFIG.lists||{}},photos:{}};
-  // النسخة تشمل المخفي بالإخفاء أيضاً (raw)، لا المعروض فقط
-  let n=0;ALLC.forEach(c=>{out.data[c]=((raw[c]||data[c])||[]).map(x=>({...x}));n+=out.data[c].length});
-  n+=out.cards.length+out.news.length;
-  if(withPh){
-    const keys=[];ALLC.forEach(c=>data[c].forEach(x=>{if(x.hasPhoto)keys.push(pkey(c,x.id))}));cards.forEach(k=>{if(k.hasPhoto)keys.push("cards__"+k.id)});keys.push("site__sig","site__stamp");
-    for(const k of keys){try{const d=await store.getPhoto(k);if(okImg(d))out.photos[k]=d}catch(e){}}}
-  const day=new Date().toISOString().slice(0,10);
-  dl(`CSM-backup-${day}.json`,JSON.stringify(out),"application/json");
+ if(!isAdmin()||backupInProgress||restoreInProgress)return;
+ if(!DEMO&&(!navigator.onLine||pendingWrites)){if(!auto)toast(L(["اتصل بالإنترنت وانتظر تأكيد إرسال التغييرات قبل النسخ الاحتياطي.","Connectez-vous et attendez la confirmation des modifications avant la sauvegarde."]));return}
+ const uid=me.uid,target=store,withPh=auto!==true&&!!($("#bk_ph")&&$("#bk_ph").checked);
+ const allowed=()=>isAdmin()&&me.uid===uid&&store===target&&(DEMO||navigator.onLine)&&!pendingWrites;
+ backupInProgress=true;toast(t("bkWork"));
+ try{
+  const out=await collectConfirmedBackup(target,ALLC,APP_VERSION,withPh,okImg,allowed,()=>new Date().toISOString());
+  if(!allowed())throw Error("Backup interrupted");
+  const n=ALLC.reduce((total,c)=>total+out.data[c].length,0)+out.cards.length+out.news.length;
+  dl(`CSM-backup-${out.at.slice(0,10)}.json`,JSON.stringify(out),"application/json");
   ls.set("csm-lastbackup",Date.now());toast(t("bkDone",{n:fmt(n)}));render();
+ }catch(e){
+  toast(L(["لم يكتمل إنشاء النسخة؛ لم يُسجّل أي نجاح. تحقق من الاتصال والبيانات ثم أعد المحاولة.","La sauvegarde n'a pas abouti ; aucun succès n'a été enregistré. Vérifiez la connexion et les données puis réessayez."]));
+ }finally{backupInProgress=false}
 };
+// Rules require new institution documents to start pending, even for administrators.
+// Existing records are replaced only after the explicit restore confirmation.
+function sameBackupValue(a,b){
+ if(Object.is(a,b))return true;
+ if(!a||!b||typeof a!=="object"||typeof b!=="object"||Array.isArray(a)!==Array.isArray(b))return false;
+ const ak=Object.keys(a).sort(),bk=Object.keys(b).sort();
+ return ak.length===bk.length&&ak.every((k,i)=>k===bk[i]&&sameBackupValue(a[k],b[k]));
+}
+async function restoreInstitutionRecord(record,transact,allowed){
+ if(!allowed())throw Error("Denied");
+ const staged={...record,status:"pending"};delete staged.verifiedBy;delete staged.verifiedByName;delete staged.verifiedAt;
+ const needsFinalize=await transact((current,write)=>{
+  if(!allowed())throw Error("Denied");
+  if(current!==null||record.status==="pending"){write(record);return false}
+  if(record.status===undefined){write(staged);return false}
+  write(staged);return true;
+ });
+ if(needsFinalize){
+  if(!allowed())throw Error("Restore interrupted after staging");
+  await transact((current,write)=>{
+   if(!allowed()||!sameBackupValue(current,staged))throw Error("Restore conflict");
+   write(record);
+  });
+ }
+}
 let restoreInProgress=false;
 function backupRestoreJobs(b,categories,target,isImage){
   const obj=x=>x!==null&&typeof x==="object"&&!Array.isArray(x);
@@ -2936,7 +3012,7 @@ function backupRestoreJobs(b,categories,target,isImage){
   const jobs=[],seen=new Set();
   const add=(kind,key,fn)=>{const k=kind+":"+key;need(!seen.has(k));seen.add(k);jobs.push(fn)};
   const rows=(a,fn)=>{need(Array.isArray(a));a.forEach(x=>{need(obj(x)&&id(x.id));fn(x)})};
-  for(const c of categories)if(Object.hasOwn(b.data,c))rows(b.data[c],x=>{const {id:key,...o}=x;need(typeof o.name==="string"&&o.name.trim().length>0);add(c,key,()=>target.save(c,key,o,true))});
+  for(const c of categories)if(Object.hasOwn(b.data,c))rows(b.data[c],x=>{const {id:key,...o}=x;need(typeof o.name==="string"&&o.name.trim().length>0);add(c,key,()=>target.restoreRecord?target.restoreRecord(c,key,o):target.save(c,key,o,true))});
   const pairs=(v,fn)=>{if(v===undefined)return;need(obj(v));Object.entries(v).forEach(([k,d])=>fn(k,d))};
   pairs(b.phones,(k,p)=>{const i=k.indexOf("__"),c=k.slice(0,i),key=k.slice(i+2);need(i>0&&categories.includes(c)&&id(key)&&typeof p==="string"&&p.length<=40);if(p)add("phone",k,()=>target.savePhone(c,key,p,true))});
   if(b.cards!==undefined)rows(b.cards,x=>add("cards",x.id,()=>target.saveCard(x.id,x,true)));
@@ -2951,7 +3027,7 @@ async function executeRestoreJobs(jobs,allowed,progress){
   return {ok,failed,remaining:jobs.length-ok-failed};
 }
 APP.restore=async inp=>{
-  const f=inp.files&&inp.files[0];inp.value="";if(!f||!isAdmin()||restoreInProgress)return;
+  const f=inp.files&&inp.files[0];inp.value="";if(!f||!isAdmin()||restoreInProgress||backupInProgress)return;
   if(!navigator.onLine||pendingWrites){toast(L(["اتصل بالإنترنت وانتظر إرسال التغييرات قبل الاستعادة.","Connectez-vous et attendez la synchronisation avant la restauration."]));return}
   const uid=me.uid,target=store,allowed=()=>isAdmin()&&me.uid===uid&&store===target&&navigator.onLine;
   restoreInProgress=true;
@@ -2961,7 +3037,7 @@ APP.restore=async inp=>{
     if(!allowed()||!await ask(t("bkQ",{n:fmt(jobs.length)}))||!allowed())return;
     const result=await executeRestoreJobs(jobs,allowed,(i,n)=>{if(i%25===0)toast(t("bkRun",{i:fmt(i),n:fmt(n)}))});
     if(!result.failed&&!result.remaining)toast(t("bkRDone",{n:fmt(result.ok)}));
-    else toast(L([`الاستعادة غير مكتملة: نجح ${fmt(result.ok)}، فشل ${fmt(result.failed)}، لم يُنفَّذ ${fmt(result.remaining)}.`,`Restauration incomplète : ${fmt(result.ok)} réussies, ${fmt(result.failed)} échouées, ${fmt(result.remaining)} non exécutées.`]));
+    else toast(L([`الاستعادة غير مكتملة: نجح ${fmt(result.ok)}، فشل ${fmt(result.failed)}، لم يُنفَّذ ${fmt(result.remaining)}. قد تبقى بعض السجلات المستعادة قيد المراجعة؛ راجعها قبل المحاولة مجددًا.`,`Restauration incomplète : ${fmt(result.ok)} réussies, ${fmt(result.failed)} échouées, ${fmt(result.remaining)} non exécutées. Certaines fiches peuvent rester en attente ; vérifiez-les avant de réessayer.`]));
   }finally{restoreInProgress=false}
 };
 {const _b=banner;banner=()=>{let h=_b();
@@ -3105,7 +3181,7 @@ APP.qkSave=async()=>{
   const id=newId();ls.set("csm-quick-cat",c);ls.set("csm-lastloc",{region,quarter:place});
   try{await store.save(c,id,o);if(ph)await store.savePhone(c,id,ph);if(qkPhoto)await store.savePhoto(pkey(c,id),qkPhoto);
     logAct("add",c,id,name,null);ls.set("csm-lastloc",{region,quarter:place});qkN++;qkGpsV="";qkPhoto=null;
-    toast(navigator.onLine?t("saved"):t("savedOffline"));
+    toast(DEMO?t("saved"):navigator.onLine?L(["طُلب الحفظ؛ راقب حالة المزامنة للتأكد.","Enregistrement demandé ; vérifiez la synchronisation."]):L(["طلب الحفظ في الانتظار حتى عودة الاتصال.","Enregistrement en attente de reconnexion."]));
     $("#qk_n").value="";$("#qk_t").value="";$("#qk_i").textContent="";$("#qk_k").textContent=t("qkCount",{n:fmt(qkN)});$("#qk_n").focus()
   }catch(e){$("#qk_e").textContent=errMsg(e)}};
 /* ---------- الدليل في أرقام (عام) ---------- */
@@ -3207,6 +3283,7 @@ function updateVersion(v){return typeof v==="string"&&/^[1-9]\d{0,8}$/.test(v)?N
 function updateDecision(remote,local){const r=updateVersion(remote),l=updateVersion(local);return r===null||l===null||r<l?"unknown":r===l?"current":"new"}
 function updateBusy(){
  if(typeof restoreInProgress!=="undefined"&&restoreInProgress)return true;
+ if(typeof backupInProgress!=="undefined"&&backupInProgress)return true;
  if(document.getElementById("dlg")?.open)return true;
  if(["quick","settings","import","unify"].includes(view))return true;
  if(document.querySelector('#af input:focus, textarea:focus, input:focus, select:focus'))return true;
@@ -3235,6 +3312,7 @@ function updBanner(v=_targetVersion,force=false){
 async function hardRefresh(v=_targetVersion,manual=false){
  if(_refreshing||updateDecision(v,APP_VERSION)!=="new")return;
  if(typeof restoreInProgress!=="undefined"&&restoreInProgress){updBanner(v);return}
+ if(typeof backupInProgress!=="undefined"&&backupInProgress){updBanner(v);return}
  if(busy()){
   updBanner(v);
   if(!manual||!confirm(L(["سيُعاد تحميل التطبيق وقد تفقد البيانات غير المحفوظة. هل تريد التحديث الآن؟","L’application va être rechargée. Les données non enregistrées peuvent être perdues. Mettre à jour maintenant ?"])))return;
