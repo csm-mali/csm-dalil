@@ -50,7 +50,10 @@ service cloud.firestore {
             && request.resource.data.get('region','') == resource.data.get('region','')
             && request.resource.data.get('commune','') == resource.data.get('commune','')
             && request.resource.data.get('adminCommittee',false) == resource.data.get('adminCommittee',false)
-            && request.resource.data.get('suspended',false) == resource.data.get('suspended',false));
+            && request.resource.data.get('suspended',false) == resource.data.get('suspended',false)
+            // لا يغيّر المستخدم بريد ملفه إلا إلى بريد دخوله الفعلي
+            && (request.resource.data.get('email','') == resource.data.get('email','')
+                || request.resource.data.get('email','') == request.auth.token.get('email','')));
       allow delete: if isOwner() || (isAdmin() && resource.data.role != 'admin');
     }
     // الهواتف: معرّفها «فئة__رقم السجل». لا يكتب غير المشرف العام إلا هاتف سجل (أو مكتب) ضمن نطاقه
@@ -109,14 +112,21 @@ service cloud.firestore {
       return isCat(photoCat(id)) && exists(photoRec(id))
         && conZone(get(photoRec(id)).data);
     }
+    // المندوب لا يبدّل صورة سجل معتمد: يحفظ السجل أولاً (فيعود للمراجعة) ثم الصورة
+    function photoEditOk(id) {
+      return photoZoneOk(id)
+        && (regZone(get(photoRec(id)).data) || get(photoRec(id)).data.get('status','') == 'pending');
+    }
     match /photos/{id} {
-      allow read: if true;
-      allow create, update: if isContrib() && (isAdmin() || photoZoneOk(id)) && request.resource.data.data is string
+      // الصورة تُقرأ بمعرّفها فقط؛ السرد للمشرف العام. التوقيع والختم للحسابات المعتمدة وحدها
+      allow get: if (id != 'site__sig' && id != 'site__stamp') || isViewer();
+      allow list: if isAdmin();
+      allow create, update: if isContrib() && (isAdmin() || photoEditOk(id)) && request.resource.data.data is string
         && request.resource.data.keys().hasOnly(['data'])
         && request.resource.data.data.size() < 900000
         && request.resource.data.data.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$');
       // يُسمح بحذف صورة يتيمة (سجلها محذوف) لأي نائب، لأن السجل يُحذف قبل صورته
-      allow delete: if isContrib() && (isAdmin() || photoZoneOk(id)
+      allow delete: if isContrib() && (isAdmin() || photoEditOk(id)
         || (isCat(photoCat(id)) && !exists(photoRec(id))));
     }
     // مكاتب التجمع: المشرف العام يرى كل المكاتب، ومشرف الإقليم والمندوب يريان مكاتب منطقتهما فقط
@@ -191,10 +201,15 @@ service cloud.firestore {
       allow update: if isCat(cat) && isContrib()
         && request.resource.data.name is string && request.resource.data.name.size() <= 200
         && request.resource.data.keys().size() <= 80
+        // الرقم التعريفي ومنشئ السجل لا يغيّرهما إلا المشرف العام
         && (isAdmin()
-            || (regZone(resource.data) && regZone(request.resource.data))
-            || (conZone(resource.data) && conZone(request.resource.data)
-                && request.resource.data.status == 'pending' && !('verifiedBy' in request.resource.data)));
+            || (request.resource.data.get('code','') == resource.data.get('code','')
+                && (request.resource.data.get('createdBy','') == resource.data.get('createdBy','')
+                    || (resource.data.get('createdBy','') == ''
+                        && request.resource.data.get('createdBy','') == request.auth.uid))
+                && ((regZone(resource.data) && regZone(request.resource.data))
+                    || (conZone(resource.data) && conZone(request.resource.data)
+                        && request.resource.data.status == 'pending' && !('verifiedBy' in request.resource.data)))));
       allow delete: if isCat(cat) && (isAdmin() || regZone(resource.data));
     }
   }

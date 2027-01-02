@@ -1252,15 +1252,23 @@ APP.form=(c,id)=>{if(!CATS[c]||!canWriteC(c)||(!isAdmin()&&(!me.region||(me.regi
     if(protectedForm)mosqueReviewState(o,!!id&&canVerify(x));
     if(photoData||x.hasPhoto)o.hasPhoto=true;
     if(me.commune&&me.region===BAMAKO&&!isAdmin()){o.region=BAMAKO;o.commune=me.commune}
-    const nid=id||newId();
+    const nid=id||newId(),form=e.target;
+    if(form.dataset.busy)return;form.dataset.busy="1";
     try{
-      await store.save(c,nid,o);if(protectedForm?(phoneChanged&&(!!phone||(isAdmin()&&!!id))):(phone||(isAdmin()&&id)))await store.savePhone(c,nid,phone);
+      // مع الاتصال ننتظر رد الخادم (8 ثوانٍ): إن رفض السجل بقي النموذج والمسودة
+      const saving=store.save(c,nid,o,true);let late=!navigator.onLine;
+      saving.catch(err=>{if(late)toast(errMsg(err))});
+      if(!late)await Promise.race([saving,new Promise(r=>setTimeout(()=>{late=true;r()},8000))]);
+      if(protectedForm?(phoneChanged&&(!!phone||(isAdmin()&&!!id))):(phone||(isAdmin()&&id)))await store.savePhone(c,nid,phone);
       if(photoData)await store.savePhoto(pkey(c,nid),photoData);
       logAct(id?"edit":"add",c,nid,o.name,id?x:null);
       ls.set("csm-lastloc",{region:o.region,commune:o.commune,quarter:o.quarter});
       toast(DEMO?t("saved"):navigator.onLine?L(["طُلب الحفظ؛ راقب حالة المزامنة للتأكد.","Enregistrement demandé ; vérifiez la synchronisation."]):L(["طلب الحفظ في الانتظار حتى عودة الاتصال.","Enregistrement en attente de reconnexion."]));
-      if(!id){if(c==="mosques"||c==="duat")e.target.dataset.saved="1";ls.set(c==="mosques"?mosqueDraftKey(me.uid):c==="duat"?preacherDraftKey(me.uid):"csm-draft-"+c,null)}if(again)APP.form(c);else dlg.close();
+      if(!id){if(c==="mosques"||c==="duat")e.target.dataset.saved="1";ls.set(c==="mosques"?mosqueDraftKey(me.uid):c==="duat"?preacherDraftKey(me.uid):"csm-draft-"+c,null)}
+      // إن أُغلق النموذج أثناء الانتظار فلا نغلق نافذة أخرى
+      if(form.isConnected){if(again)APP.form(c);else dlg.close()}
     }catch(err){$("#ferr").textContent=errMsg(err)}
+    finally{delete form.dataset.busy}
   };
   if(!dlg.open)dlg.showModal();
   setTimeout(()=>{const n=$("#f_name");if(n&&!id)n.focus()},50);
@@ -3284,6 +3292,8 @@ function updateDecision(remote,local){const r=updateVersion(remote),l=updateVers
 function updateBusy(){
  if(typeof restoreInProgress!=="undefined"&&restoreInProgress)return true;
  if(typeof backupInProgress!=="undefined"&&backupInProgress)return true;
+ // لا يُعاد التحميل تلقائياً وهناك تغييرات لم يؤكدها الخادم بعد
+ if(typeof pendingWrites!=="undefined"&&pendingWrites>0)return true;
  if(document.getElementById("dlg")?.open)return true;
  if(["quick","settings","import","unify"].includes(view))return true;
  if(document.querySelector('#af input:focus, textarea:focus, input:focus, select:focus'))return true;
